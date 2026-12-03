@@ -111,9 +111,15 @@ The builder keeps only records whose `share_license_status` is `CC0`. It uses th
 <details>
 <summary><strong>TestFlight setup</strong></summary>
 
-Verify `expo.ios.bundleIdentifier` in `app.json` and run `bunx eas-cli init` before the first build.
-
-EAS creates iOS provisioning profiles, not tvOS ones. For a tvOS-only project, create the tvOS App Store provisioning profile on Apple's developer site and upload it to the project's credentials page. See [Build Expo apps for TV](https://docs.expo.dev/guides/building-for-tv/#credentials-for-tvos-app-store-builds).
+1. Verify `expo.ios.bundleIdentifier` in `app.json` and link the project to EAS:
+   ```sh
+   bunx eas-cli init
+   ```
+2. Create the tvOS app record in App Store Connect (matching your bundle ID) before your first submission.
+3. Build and submit to TestFlight (`eas.json` sets `EXPO_TV=1` so EAS CLI automatically creates and manages the tvOS App Store provisioning profile):
+   ```sh
+   bunx eas-cli build --platform ios --profile production --auto-submit
+   ```
 
 </details>
 
