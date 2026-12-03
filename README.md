@@ -18,54 +18,20 @@ Apple TV only. The app displays art while it is open in the foreground; it is no
 - macOS with Xcode and a **tvOS Simulator runtime** installed (`Xcode → Settings → Components → tvOS`).
 - [Bun](https://bun.sh) and CocoaPods (`pod`).
 
-### 1. Clone and install dependencies
-
 ```sh
 git clone https://github.com/notbrent/art-slideshow.git
 cd art-slideshow
 bun install
+bun run tvos
 ```
 
-### 2. Generate the tvOS native project and install Pods
+`bun run tvos` (`expo run:ios`) handles everything automatically: prebuilding the tvOS Xcode project, installing Pods, booting an Apple TV Simulator, compiling, launching the app, and starting Metro.
+
+To test with faster slide transitions (15 seconds instead of 5 minutes):
 
 ```sh
-bunx expo prebuild --platform ios
+EXPO_PUBLIC_INTERVAL_SECONDS=15 bun run tvos
 ```
-
-### 3. Boot an Apple TV 4K Simulator
-
-Find an available Apple TV simulator UDID and boot it:
-
-```sh
-xcrun simctl list devices available | grep "Apple TV"
-xcrun simctl boot "<APPLE_TV_UDID>"
-```
-
-### 4. Start Metro and build/run the app
-
-In one terminal, start Metro (set `EXPO_PUBLIC_INTERVAL_SECONDS` if you want faster rotation while testing):
-
-```sh
-EXPO_PUBLIC_INTERVAL_SECONDS=15 bunx expo start --clear
-```
-
-In a second terminal, build, install, and launch onto the booted Apple TV Simulator:
-
-```sh
-xcodebuild -workspace ios/ArtSlideshow.xcworkspace \
-  -scheme ArtSlideshow \
-  -configuration Debug \
-  -sdk appletvsimulator \
-  -destination "id=<APPLE_TV_UDID>" \
-  -derivedDataPath /tmp/dd-artslideshow build
-
-xcrun simctl install "<APPLE_TV_UDID>" \
-  /tmp/dd-artslideshow/Build/Products/Debug-appletvsimulator/ArtSlideshow.app
-
-xcrun simctl launch "<APPLE_TV_UDID>" com.brentsagents.art-slideshow
-```
-
-*(You can also run `bunx expo run:ios` directly if your Apple TV Simulator is already selected/booted.)*
 
 ## Commands
 

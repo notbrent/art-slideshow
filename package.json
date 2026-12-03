@@ -4,6 +4,7 @@
   "scripts": {
     "start": "expo start",
     "ios": "expo run:ios",
+    "tvos": "expo run:ios",
     "prebuild": "expo prebuild --clean",
     "catalogue": "bun tools/catalogue/build.ts",
     "test": "bun test",
