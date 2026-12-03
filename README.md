@@ -16,20 +16,20 @@ Apple TV only. The app displays art while it is open in the foreground; it is no
 
 ### Prerequisites
 - macOS with Xcode and a **tvOS Simulator runtime** installed (`Xcode → Settings → Components → tvOS`).
-- Node.js + CocoaPods (`pod`), and optionally [Bun](https://bun.sh) for running tests and the catalogue builder.
+- [Bun](https://bun.sh) and CocoaPods (`pod`).
 
 ### 1. Clone and install dependencies
 
 ```sh
 git clone https://github.com/notbrent/art-slideshow.git
 cd art-slideshow
-npm install
+bun install
 ```
 
 ### 2. Generate the tvOS native project and install Pods
 
 ```sh
-npx expo prebuild --platform ios
+bunx expo prebuild --platform ios
 ```
 
 ### 3. Boot an Apple TV 4K Simulator
@@ -46,7 +46,7 @@ xcrun simctl boot "<APPLE_TV_UDID>"
 In one terminal, start Metro (set `EXPO_PUBLIC_INTERVAL_SECONDS` if you want faster rotation while testing):
 
 ```sh
-EXPO_PUBLIC_INTERVAL_SECONDS=15 npx expo start --clear
+EXPO_PUBLIC_INTERVAL_SECONDS=15 bunx expo start --clear
 ```
 
 In a second terminal, build, install, and launch onto the booted Apple TV Simulator:
@@ -65,7 +65,7 @@ xcrun simctl install "<APPLE_TV_UDID>" \
 xcrun simctl launch "<APPLE_TV_UDID>" com.brentsagents.art-slideshow
 ```
 
-*(You can also run `npx expo run:ios` directly if your Apple TV Simulator is already selected/booted.)*
+*(You can also run `bunx expo run:ios` directly if your Apple TV Simulator is already selected/booted.)*
 
 ## Commands
 
@@ -74,7 +74,7 @@ xcrun simctl launch "<APPLE_TV_UDID>" com.brentsagents.art-slideshow
 bun test
 
 # Typecheck
-npx tsc --noEmit
+bunx tsc --noEmit
 
 # Rebuild assets/catalogue.json from the museum's data dump
 bun tools/catalogue/build.ts path/to/data.json
@@ -83,7 +83,7 @@ bun tools/catalogue/build.ts path/to/data.json
 bun tools/catalogue/build.ts path/to/data.json --dry-run
 
 # Build with EAS and send to TestFlight
-npx eas-cli@latest build --platform ios --profile production --auto-submit
+bunx eas-cli build --platform ios --profile production --auto-submit
 ```
 
 ## Additional information
@@ -145,7 +145,7 @@ The builder keeps only records whose `share_license_status` is `CC0`. It uses th
 <details>
 <summary><strong>TestFlight setup</strong></summary>
 
-Verify `expo.ios.bundleIdentifier` in `app.json` and run `npx eas-cli@latest init` before the first build.
+Verify `expo.ios.bundleIdentifier` in `app.json` and run `bunx eas-cli init` before the first build.
 
 EAS creates iOS provisioning profiles, not tvOS ones. For a tvOS-only project, create the tvOS App Store provisioning profile on Apple's developer site and upload it to the project's credentials page. See [Build Expo apps for TV](https://docs.expo.dev/guides/building-for-tv/#credentials-for-tvos-app-store-builds).
 
