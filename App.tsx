@@ -1,0 +1,407 @@
+import { Image } from 'expo-image';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Animated,
+  AppState,
+  PixelRatio,
+  Pressable,
+  StyleSheet,
+  useTVEventHandler,
+  useWindowDimensions,
+} from 'react-native';
+
+import catalogueJson from './assets/catalogue.json';
+import { getTimeOfDayProfile } from './src/ambiance';
+import { filterCatalogue, type CatalogueEntry } from './src/catalogue';
+import { FRAME_MODE_LABELS, nextFrameMode, type FrameMode } from './src/frame';
+import { FramedArtwork } from './src/FramedArtwork';
+import { MuseumPlacard, StatusPill } from './src/Placard';
+import { parseIntervalMs } from './src/session';
+import { SessionController, type DisplaySlots } from './src/sessionController';
+import { STARTER_ENTRIES } from './src/starter';
+import {
+  loadPreferences,
+  recordSeenId,
+  savePreferences,
+  toggleIdInList,
+  type GalleryPreferences,
+} from './src/storage';
+
+const catalogue = filterCatalogue(catalogueJson as CatalogueEntry[]);
+
+/** How long each artwork is visible. Set EXPO_PUBLIC_INTERVAL_SECONDS at build time to test with a shorter one. */
+const INTERVAL_MS = parseIntervalMs(process.env.EXPO_PUBLIC_INTERVAL_SECONDS, 300);
+const SESSION_MS = 4 * 60 * 60 * 1000;
+const FADE_MS = 1500;
+const CROSSFADE_MS = 2800;
+/** Max time the current work waits for a staged successor before fading to black (OLED safety). */
+const CROSSFADE_LOAD_GRACE_MS = 10 * 1000;
+/** An image that is not on screen this long after it was requested counts as a failure. */
+const LOAD_TIMEOUT_MS = 60 * 1000;
+const RETRY_DELAY_MS = 5 * 1000;
+const MAX_FAILURES = 5;
+/** Hard OLED safety cap for Play/Pause hold before auto-resuming rotation. */
+const MAX_HOLD_MS = 30 * 60 * 1000;
+const PLACARD_DURATION_MS = 12 * 1000;
+const TOAST_DURATION_MS = 3000;
+const KEEP_AWAKE_TAG = 'session';
+/** Cap SDWebImage caches so multi-megabyte print JPEGs do not grow without bound on tvOS. */
+const MAX_DISK_CACHE_BYTES = 50 * 1024 * 1024;
+const MAX_MEMORY_CACHE_COUNT = 2;
+
+Image.configureCache({
+  maxDiskSize: MAX_DISK_CACHE_BYTES,
+  maxMemoryCount: MAX_MEMORY_CACHE_COUNT,
+});
+
+/**
+ * Apple TV OLED gallery display.
+ *
+ * Shows curated thematic rooms of high-resolution CC0 museum art with smooth crossfades,
+ * dark-gallery framing, and zero standing UI. Remote controls:
+ * - Right / Left (or swipe): next / previous work
+ * - Select: toggle on-demand museum placard (or restart after session end)
+ * - Play/Pause: hold current artwork (auto-resumes after 30 min for OLED safety)
+ * - Up: cycle frame mode (Dark Gallery / Floating Frame / Minimal Black / Daytime Mat)
+ * - Down (or long-press Select): favorite current work
+ * - Long-press Down: hide current work
+ */
+export default function App() {
+  const screen = useWindowDimensions();
+  const screenRef = useRef(screen);
+  screenRef.current = screen;
+
+  const prefsRef = useRef<GalleryPreferences | null>(null);
+  if (prefsRef.current === null) {
+    prefsRef.current = loadPreferences();
+  }
+
+  const timeProfile = getTimeOfDayProfile(new Date().getHours());
+  const initialMode: FrameMode = prefsRef.current.frameMode ?? timeProfile.defaultFrameMode;
+
+  const [slots, setSlots] = useState<DisplaySlots>({ current: null, incoming: null });
+  const slotsRef = useRef<DisplaySlots>(slots);
+  slotsRef.current = slots;
+
+  const [ended, setEnded] = useState(false);
+  const [held, setHeld] = useState(false);
+  const [favoriteIds, setFavoriteIds] = useState<string[]>(() => prefsRef.current!.favoriteIds);
+  const [placardVisible, setPlacardVisible] = useState(false);
+  const [placardJitterX, setPlacardJitterX] = useState(0);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const placardTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  // Per-requestId Animated.Value map so promoting `incoming` -> `current` keeps the exact
+  // native Image view mounted at opacity 1 with zero blink or re-decode.
+  const opacitiesRef = useRef<Map<number, Animated.Value>>(new Map());
+  const getOpacity = useCallback((requestId: number): Animated.Value => {
+    let val = opacitiesRef.current.get(requestId);
+    if (!val) {
+      val = new Animated.Value(0);
+      opacitiesRef.current.set(requestId, val);
+    }
+    return val;
+  }, []);
+
+  const showToast = useCallback((message: string) => {
+    clearTimeout(toastTimer.current);
+    setToast(message);
+    toastTimer.current = setTimeout(() => setToast(null), TOAST_DURATION_MS);
+  }, []);
+
+  const hidePlacard = useCallback(() => {
+    clearTimeout(placardTimer.current);
+    setPlacardVisible(false);
+  }, []);
+
+  const showPlacardTemporarily = useCallback(() => {
+    clearTimeout(placardTimer.current);
+    setPlacardJitterX(Math.round((Math.random() * 2 - 1) * 28));
+    setPlacardVisible(true);
+    placardTimer.current = setTimeout(() => setPlacardVisible(false), PLACARD_DURATION_MS);
+  }, []);
+
+  const controllerRef = useRef<SessionController | null>(null);
+
+  if (controllerRef.current === null) {
+    const prefs = prefsRef.current!;
+    controllerRef.current = new SessionController(
+      catalogue,
+      {
+        intervalMs: INTERVAL_MS,
+        sessionMs: SESSION_MS,
+        fadeMs: FADE_MS,
+        crossfadeMs: CROSSFADE_MS,
+        crossfadeLoadGraceMs: CROSSFADE_LOAD_GRACE_MS,
+        loadTimeoutMs: LOAD_TIMEOUT_MS,
+        retryDelayMs: RETRY_DELAY_MS,
+        maxFailures: MAX_FAILURES,
+        maxHoldMs: MAX_HOLD_MS,
+      },
+      {
+        onSlotsChange: (nextSlots) => {
+          // Prune stale opacity entries no longer mounted.
+          const activeIds = new Set<number>();
+          if (nextSlots.current) activeIds.add(nextSlots.current.requestId);
+          if (nextSlots.incoming) activeIds.add(nextSlots.incoming.requestId);
+          for (const key of opacitiesRef.current.keys()) {
+            if (!activeIds.has(key)) opacitiesRef.current.delete(key);
+          }
+          slotsRef.current = nextSlots;
+          setSlots(nextSlots);
+        },
+        onEndedChange: (nextEnded) => {
+          setEnded(nextEnded);
+          if (nextEnded) hidePlacard();
+        },
+        onHoldChange: setHeld,
+        onArtworkDisplayed: (entry) => {
+          if (!prefsRef.current) return;
+          prefsRef.current = {
+            ...prefsRef.current,
+            seenIds: recordSeenId(prefsRef.current.seenIds, entry.id),
+          };
+          savePreferences(prefsRef.current);
+        },
+        setKeepAwake: (active) => {
+          if (active) {
+            void activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => {});
+          } else {
+            void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
+          }
+        },
+        fadeCurrentIn: () => {
+          const cur = slotsRef.current.current;
+          if (!cur) return;
+          const op = getOpacity(cur.requestId);
+          op.stopAnimation();
+          Animated.timing(op, { toValue: 1, duration: FADE_MS, useNativeDriver: true }).start();
+        },
+        runCrossfade: (onComplete) => {
+          const cur = slotsRef.current.current;
+          const inc = slotsRef.current.incoming;
+          if (!inc) {
+            onComplete(true);
+            return;
+          }
+          const incOp = getOpacity(inc.requestId);
+          incOp.stopAnimation();
+          incOp.setValue(0);
+
+          const animations: Animated.CompositeAnimation[] = [
+            Animated.timing(incOp, { toValue: 1, duration: CROSSFADE_MS, useNativeDriver: true }),
+          ];
+          if (cur) {
+            const curOp = getOpacity(cur.requestId);
+            curOp.stopAnimation();
+            animations.push(Animated.timing(curOp, { toValue: 0, duration: CROSSFADE_MS, useNativeDriver: true }));
+          }
+          Animated.parallel(animations).start(({ finished }) => onComplete(finished));
+        },
+        fadeCurrentOut: (onComplete) => {
+          const cur = slotsRef.current.current;
+          if (!cur) {
+            onComplete(true);
+            return;
+          }
+          const op = getOpacity(cur.requestId);
+          op.stopAnimation();
+          Animated.timing(op, { toValue: 0, duration: FADE_MS, useNativeDriver: true }).start(({ finished }) =>
+            onComplete(finished)
+          );
+        },
+        snapOpacities: (currentVisible) => {
+          const cur = slotsRef.current.current;
+          const inc = slotsRef.current.incoming;
+          if (cur) {
+            const op = getOpacity(cur.requestId);
+            op.stopAnimation();
+            op.setValue(currentVisible ? 1 : 0);
+          }
+          if (inc) {
+            const op = getOpacity(inc.requestId);
+            op.stopAnimation();
+            op.setValue(0);
+          }
+        },
+        prefetch: (url) => {
+          void Image.prefetch(url, 'disk').catch(() => {});
+        },
+        getScreen: () => ({ size: screenRef.current, scale: PixelRatio.get() }),
+        setTimeout: (fn, ms) => setTimeout(fn, ms),
+        clearTimeout: (handle) => clearTimeout(handle),
+        now: () => Date.now(),
+      },
+      {
+        starterEntries: STARTER_ENTRIES,
+        favoriteIds: new Set(prefs.favoriteIds),
+        hiddenIds: new Set(prefs.hiddenIds),
+        seenIds: new Set(prefs.seenIds),
+        initialFrameMode: initialMode,
+      }
+    );
+  }
+
+  useEffect(() => {
+    const controller = controllerRef.current!;
+    let started = false;
+    if (AppState.currentState === 'active') {
+      started = true;
+      controller.start();
+    }
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active' && !started) {
+        started = true;
+        controller.start();
+      } else {
+        controller.onAppStateChange(nextState);
+      }
+    });
+    return () => {
+      subscription.remove();
+      clearTimeout(placardTimer.current);
+      clearTimeout(toastTimer.current);
+      controller.dispose();
+    };
+  }, []);
+
+  const toggleFavoriteCurrent = useCallback(() => {
+    const cur = controllerRef.current?.getCurrent();
+    if (!cur || !prefsRef.current) return;
+    const { list, included } = toggleIdInList(prefsRef.current.favoriteIds, cur.entry.id);
+    prefsRef.current = { ...prefsRef.current, favoriteIds: list };
+    savePreferences(prefsRef.current);
+    setFavoriteIds(list);
+    controllerRef.current?.setFavorite(cur.entry.id, included);
+    showToast(included ? '★ Saved to Favorites' : 'Removed from Favorites');
+  }, [showToast]);
+
+  const hideCurrentArtwork = useCallback(() => {
+    const hiddenId = controllerRef.current?.hideCurrent();
+    if (!hiddenId || !prefsRef.current) return;
+    const nextHidden = Array.from(new Set([...prefsRef.current.hiddenIds, hiddenId]));
+    prefsRef.current = { ...prefsRef.current, hiddenIds: nextHidden };
+    savePreferences(prefsRef.current);
+    hidePlacard();
+    showToast('Hidden from gallery');
+  }, [hidePlacard, showToast]);
+
+  const cycleFrameMode = useCallback(() => {
+    const controller = controllerRef.current;
+    if (!controller || !prefsRef.current) return;
+    const next = nextFrameMode(controller.getFrameMode());
+    controller.setFrameMode(next);
+    prefsRef.current = { ...prefsRef.current, frameMode: next };
+    savePreferences(prefsRef.current);
+    showToast(`Frame: ${FRAME_MODE_LABELS[next]}`);
+  }, [showToast]);
+
+  const handleSelect = useCallback(() => {
+    const controller = controllerRef.current;
+    if (!controller) return;
+    if (controller.getState() === 'idle') {
+      controller.restartIfEnded();
+      return;
+    }
+    if (placardVisible) {
+      hidePlacard();
+    } else if (controller.getCurrent()) {
+      showPlacardTemporarily();
+    }
+  }, [hidePlacard, placardVisible, showPlacardTemporarily]);
+
+  useTVEventHandler((event) => {
+    // Ignore key-down events (0) so discrete actions do not fire twice.
+    if (event.eventKeyAction === 0) return;
+    const controller = controllerRef.current;
+    if (!controller) return;
+
+    switch (event.eventType) {
+      case 'right':
+      case 'swipeRight':
+        controller.next();
+        if (placardVisible) showPlacardTemporarily();
+        break;
+      case 'left':
+      case 'swipeLeft':
+        if (!controller.previous()) {
+          showToast('Beginning of session');
+        } else if (placardVisible) {
+          showPlacardTemporarily();
+        }
+        break;
+      case 'playPause': {
+        const nowHeld = controller.toggleHold();
+        showToast(nowHeld ? '⏸ Held (resumes in 30m)' : '▶ Resumed');
+        break;
+      }
+      case 'up':
+      case 'swipeUp':
+        cycleFrameMode();
+        break;
+      case 'down':
+      case 'longSelect':
+        toggleFavoriteCurrent();
+        break;
+      case 'longDown':
+        hideCurrentArtwork();
+        break;
+      case 'select':
+        handleSelect();
+        break;
+    }
+  });
+
+  const activeEntry = slots.current;
+  const renderedSlots = [slots.current, slots.incoming].filter((s): s is NonNullable<typeof s> => s !== null);
+
+  return (
+    <Pressable style={styles.screen} hasTVPreferredFocus tvParallaxProperties={{ enabled: false }}>
+      {renderedSlots.map((slot) => {
+        const isIncoming = slots.incoming?.requestId === slot.requestId;
+        return (
+          <Animated.View
+            key={slot.requestId}
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                opacity: getOpacity(slot.requestId),
+                zIndex: isIncoming ? 2 : 1,
+              },
+            ]}
+          >
+            <FramedArtwork
+              shown={slot}
+              eveningScrimOpacity={timeProfile.eveningScrimOpacity}
+              onDisplay={(reqId) => controllerRef.current?.onDisplay(reqId)}
+              onError={(reqId) => controllerRef.current?.onError(reqId)}
+            />
+          </Animated.View>
+        );
+      })}
+
+      {activeEntry && !ended && (
+        <MuseumPlacard
+          entry={activeEntry.entry}
+          roomTitle={activeEntry.roomTitle}
+          visible={placardVisible}
+          isFavorite={favoriteIds.includes(activeEntry.entry.id)}
+          isHeld={held}
+          jitterX={placardJitterX}
+        />
+      )}
+
+      <StatusPill message={toast} />
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: '#000',
+  },
+});
