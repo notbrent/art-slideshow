@@ -28,8 +28,7 @@
           }
         }
       ],
-      "expo-image",
-      "./plugins/withUIScene"
+      "expo-image"
     ],
     "ios": {
       "bundleIdentifier": "com.brentsagents.art-slideshow"

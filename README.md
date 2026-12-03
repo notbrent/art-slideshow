@@ -1,6 +1,6 @@
 # Art Slideshow
 
-An Apple TV (tvOS) app built with Expo SDK 57 and `react-native-tvos` that turns an OLED TV into a calm, gallery-style art display—the slideshow side of Samsung's *The Frame*, powered by public-domain museum art and designed from the ground up with OLED burn-in safety in mind.
+An Apple TV (tvOS) app built with Expo SDK 58 and `react-native-tvos` that turns an OLED TV into a calm, gallery-style art display—the slideshow side of Samsung's *The Frame*, powered by public-domain museum art and designed from the ground up with OLED burn-in safety in mind.
 
 | Dark Gallery Mode (Default) | Floating Frame Mode |
 |---|---|
@@ -31,8 +31,6 @@ npm install
 ```sh
 npx expo prebuild --platform ios
 ```
-
-*(Includes [plugins/withUIScene.js](plugins/withUIScene.js), which configures Expo SDK 57's `EXExpoAppSceneDelegate` required by tvOS 27+.)*
 
 ### 3. Boot an Apple TV 4K Simulator
 

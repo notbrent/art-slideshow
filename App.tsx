@@ -315,7 +315,7 @@ export default function App() {
 
   useTVEventHandler((event) => {
     // Ignore key-down events (0) so discrete actions do not fire twice.
-    if (event.eventKeyAction === 0) return;
+    if (String(event.eventKeyAction) === '0') return;
     const controller = controllerRef.current;
     if (!controller) return;
 
