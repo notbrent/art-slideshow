@@ -2,8 +2,8 @@ node_modules/
 .expo/
 .claude/
 dist/
-ios/
-android/
+/ios/
+/android/
 npm-debug.*
 *.jks
 *.p8
