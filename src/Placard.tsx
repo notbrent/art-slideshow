@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { Animated, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { formatArtist } from './ambiance';
 import type { CatalogueEntry } from './catalogue';
@@ -16,12 +16,71 @@ type PlacardProps = {
   isHeld: boolean;
   /** Subtle horizontal offset (in pt) varied per open to avoid static OLED pixel wear. */
   jitterX: number;
+  onCycleFrame: () => void;
+  onCycleCollection: () => void;
+  onToggleFavorite: () => void;
+  onToggleHold: () => void;
+  onHideArtwork: () => void;
+  onInteraction: () => void;
 };
+
+type ControlPillProps = {
+  label: string;
+  value?: string;
+  active?: boolean;
+  focusable: boolean;
+  preferredFocus?: boolean;
+  onPress: () => void;
+  onFocus: () => void;
+};
+
+function ControlPill({
+  label,
+  value,
+  active,
+  focusable,
+  preferredFocus,
+  onPress,
+  onFocus,
+}: ControlPillProps) {
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focusable) setFocused(false);
+  }, [focusable]);
+
+  return (
+    <Pressable
+      focusable={focusable}
+      hasTVPreferredFocus={preferredFocus}
+      tvParallaxProperties={{ enabled: false }}
+      onFocus={() => {
+        setFocused(true);
+        onFocus();
+      }}
+      onBlur={() => setFocused(false)}
+      onPress={onPress}
+      style={[
+        styles.controlPill,
+        active && styles.controlPillActive,
+        focused && styles.controlPillFocused,
+      ]}
+    >
+      <Text style={[styles.controlLabel, focused && styles.controlLabelFocused]}>{label}</Text>
+      {value ? (
+        <Text style={[styles.controlValue, focused && styles.controlValueFocused]} numberOfLines={1}>
+          {value}
+        </Text>
+      ) : null}
+    </Pressable>
+  );
+}
 
 /**
  * Quiet, couch-legible museum artwork label with two OLED-safe states:
  * - `caption`: understated bottom title strip shown briefly (~6s) when a piece appears, then fades to 0.
- * - `full`: full museum placard shown on demand (Select button) for ~12s with artist bio & remote hints.
+ * - `full`: full museum placard opened via Down or Select with artwork details and focusable
+ *   Frame / Collection / Favorite / Hold / Hide controls.
  */
 export function MuseumPlacard({
   entry,
@@ -32,8 +91,15 @@ export function MuseumPlacard({
   isFavorite,
   isHeld,
   jitterX,
+  onCycleFrame,
+  onCycleCollection,
+  onToggleFavorite,
+  onToggleHold,
+  onHideArtwork,
+  onInteraction,
 }: PlacardProps) {
   const visible = mode !== 'hidden';
+  const isFull = mode === 'full';
   const opacity = useRef(new Animated.Value(0)).current;
   const lastModeRef = useRef<'caption' | 'full'>('caption');
   if (mode !== 'hidden') {
@@ -45,7 +111,7 @@ export function MuseumPlacard({
   useEffect(() => {
     Animated.timing(opacity, {
       toValue: visible ? 1 : 0,
-      duration: visible ? 280 : 600,
+      duration: visible ? 240 : 520,
       useNativeDriver: true,
     }).start();
   }, [opacity, visible]);
@@ -60,7 +126,7 @@ export function MuseumPlacard({
 
   return (
     <Animated.View
-      pointerEvents="none"
+      pointerEvents={isFull ? 'auto' : 'none'}
       accessible={visible}
       accessibilityLiveRegion="polite"
       accessibilityLabel={accessibilityLabel}
@@ -84,18 +150,16 @@ export function MuseumPlacard({
           </View>
           <View style={styles.captionRightCol}>
             {isFavorite && <Text style={styles.badge}>★</Text>}
-            {isHeld && <Text style={styles.badge}>⏸</Text>}
-            <Text style={styles.captionHint}>Select for details</Text>
+            {isHeld && <Text style={styles.badge}>❚❚</Text>}
+            <Text style={styles.captionHint}>▼ or Select for options</Text>
           </View>
         </View>
       ) : (
         <View style={styles.placardCard}>
           <View style={styles.eyebrowRow}>
             <Text style={styles.eyebrow}>{roomTitle.toUpperCase()}</Text>
-            <Text style={styles.frameTag}>·  {collectionLabel.toUpperCase()}</Text>
-            <Text style={styles.frameTag}>·  {frameLabel.toUpperCase()}</Text>
             {isFavorite && <Text style={styles.badge}>★ FAVORITE</Text>}
-            {isHeld && <Text style={styles.badge}>⏸ HELD</Text>}
+            {isHeld && <Text style={styles.badge}>❚❚ HELD</Text>}
           </View>
           <Text style={styles.title} numberOfLines={2}>
             {entry.title || 'Untitled'}
@@ -108,9 +172,48 @@ export function MuseumPlacard({
               {detailParts.join('  ·  ')}
             </Text>
           )}
+
+          <View style={styles.controlsRow}>
+            <ControlPill
+              label="Frame"
+              value={frameLabel}
+              focusable={isFull}
+              preferredFocus={isFull}
+              onPress={onCycleFrame}
+              onFocus={onInteraction}
+            />
+            <ControlPill
+              label="Collection"
+              value={collectionLabel}
+              focusable={isFull}
+              onPress={onCycleCollection}
+              onFocus={onInteraction}
+            />
+            <ControlPill
+              label={isFavorite ? '★ Favorited' : '☆ Favorite'}
+              active={isFavorite}
+              focusable={isFull}
+              onPress={onToggleFavorite}
+              onFocus={onInteraction}
+            />
+            <ControlPill
+              label={isHeld ? '▸ Resume' : '❚❚ Hold'}
+              active={isHeld}
+              focusable={isFull}
+              onPress={onToggleHold}
+              onFocus={onInteraction}
+            />
+            <ControlPill
+              label="Hide"
+              focusable={isFull}
+              onPress={onHideArtwork}
+              onFocus={onInteraction}
+            />
+          </View>
+
           <View style={styles.footerRow}>
             <Text style={styles.source}>Cleveland Museum of Art · CC0</Text>
-            <Text style={styles.hints}>◀ ▶ Browse   ·   ▲ Frame   ·   ▼ Collection   ·   ⏯ Hold   ·   Hold Select ★</Text>
+            <Text style={styles.hints}>◀ ▶ Choose Option   ·   Select Apply   ·   ▲ ▼ or Back Close</Text>
           </View>
         </View>
       )}
@@ -122,7 +225,7 @@ type ToastProps = {
   message: string | null;
 };
 
-/** Brief understated status pill for remote gestures (frame mode, hold, favorite, hide). */
+/** Brief understated status pill for remote gestures (frame mode, collection, hold, favorite, hide). */
 export function StatusPill({ message }: ToastProps) {
   const opacity = useRef(new Animated.Value(0)).current;
   const lastMessage = useRef<string>('');
@@ -152,7 +255,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 96,
     right: 96,
-    bottom: 60,
+    bottom: 56,
     alignItems: 'center',
     zIndex: 10,
   },
@@ -192,20 +295,20 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   captionHint: {
-    color: '#8f887c',
+    color: '#9b9488',
     fontSize: 15,
     letterSpacing: 0.3,
   },
   placardCard: {
     width: '100%',
-    maxWidth: 1120,
-    backgroundColor: 'rgba(14, 14, 15, 0.88)',
+    maxWidth: 1200,
+    backgroundColor: 'rgba(14, 14, 16, 0.90)',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.14)',
-    borderRadius: 14,
+    borderRadius: 16,
     paddingHorizontal: 36,
     paddingVertical: 26,
-    boxShadow: '0px 18px 42px rgba(0, 0, 0, 0.65)',
+    boxShadow: '0px 20px 48px rgba(0, 0, 0, 0.72)',
   },
   eyebrowRow: {
     flexDirection: 'row',
@@ -218,12 +321,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '600',
     letterSpacing: 1.8,
-  },
-  frameTag: {
-    color: '#847d72',
-    fontSize: 14,
-    fontWeight: '500',
-    letterSpacing: 1.2,
   },
   badge: {
     color: '#d8c59e',
@@ -247,6 +344,48 @@ const styles = StyleSheet.create({
     color: '#918a7e',
     fontSize: 17,
     marginTop: 2,
+  },
+  controlsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 12,
+    marginTop: 20,
+  },
+  controlPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    borderRadius: 10,
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+  },
+  controlPillActive: {
+    borderColor: 'rgba(216, 197, 158, 0.45)',
+    backgroundColor: 'rgba(216, 197, 158, 0.14)',
+  },
+  controlPillFocused: {
+    backgroundColor: '#f3efe7',
+    borderColor: '#ffffff',
+  },
+  controlLabel: {
+    color: '#b8b1a4',
+    fontSize: 17,
+    fontWeight: '500',
+  },
+  controlLabelFocused: {
+    color: '#3a3630',
+  },
+  controlValue: {
+    color: '#f3efe7',
+    fontSize: 17,
+    fontWeight: '600',
+  },
+  controlValueFocused: {
+    color: '#141312',
   },
   footerRow: {
     flexDirection: 'row',

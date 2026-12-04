@@ -7,6 +7,7 @@ import {
   PixelRatio,
   Pressable,
   StyleSheet,
+  TVEventControl,
   useTVEventHandler,
   useWindowDimensions,
 } from 'react-native';
@@ -58,7 +59,7 @@ const MAX_FAILURES = 5;
 /** Hard OLED safety cap for Play/Pause hold before auto-resuming rotation. */
 const MAX_HOLD_MS = 30 * 60 * 1000;
 const CAPTION_DURATION_MS = 6 * 1000;
-const PLACARD_DURATION_MS = 12 * 1000;
+const PLACARD_DURATION_MS = 15 * 1000;
 const TOAST_DURATION_MS = 3000;
 const KEEP_AWAKE_TAG = 'session';
 /** Cap SDWebImage caches so multi-megabyte print JPEGs do not grow without bound on tvOS. */
@@ -74,12 +75,13 @@ Image.configureCache({
  * Apple TV OLED gallery display.
  *
  * Shows curated thematic rooms of high-resolution CC0 museum art with smooth crossfades,
- * 9 museum framing modes, and brief auto-fading artwork captions (zero standing UI). Remote controls:
+ * 8 architectural museum framing modes, collection filters, and brief auto-fading artwork captions
+ * (zero standing UI). Remote controls:
  * - Right / Left (or swipe): next / previous work (unlimited rapid browsing)
- * - Select: toggle full museum placard (or restart after session end)
+ * - Down / Select: open/toggle full museum placard with Frame, Collection, Favorite, Hold, Hide pills
+ * - Up / Long-press Up: cycle forward / backward through 8 museum frame styles (or close placard)
  * - Play/Pause: hold current artwork (auto-resumes after 30 min for OLED safety)
- * - Up / Long-press Up: cycle forward / backward through 9 frame styles
- * - Down (or long-press Select): favorite current work
+ * - Long-press Select: favorite current work
  * - Long-press Down: hide current work
  */
 export default function App() {
@@ -300,6 +302,24 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (placardMode === 'full') {
+      TVEventControl.enableTVMenuKey();
+    } else {
+      TVEventControl.disableTVMenuKey();
+    }
+    return () => {
+      TVEventControl.disableTVMenuKey();
+    };
+  }, [placardMode]);
+
+  const toggleHoldCurrent = useCallback(() => {
+    const controller = controllerRef.current;
+    if (!controller) return;
+    const nowHeld = controller.toggleHold();
+    showToast(nowHeld ? '❚❚ Held (resumes in 30m)' : '▸ Resumed');
+  }, [showToast]);
+
   const toggleFavoriteCurrent = useCallback(() => {
     const cur = controllerRef.current?.getDisplayed();
     if (!cur || !prefsRef.current) return;
@@ -353,25 +373,48 @@ export default function App() {
     );
   }, [showToast]);
 
-  const handleSelect = useCallback(() => {
+  const openFullPlacard = useCallback(() => {
     const controller = controllerRef.current;
     if (!controller) return;
     if (controller.getState() === 'idle') {
       controller.restartIfEnded();
       return;
     }
-    if (placardModeRef.current === 'full') {
-      hidePlacard();
-    } else if (controller.getDisplayed()) {
+    if (controller.getDisplayed()) {
       showPlacard('full');
     }
-  }, [hidePlacard, showPlacard]);
+  }, [showPlacard]);
+
+  const refreshFullPlacard = useCallback(() => {
+    if (placardModeRef.current === 'full') {
+      showPlacard('full');
+    }
+  }, [showPlacard]);
 
   useTVEventHandler((event) => {
     // Ignore key-down events (0) so discrete actions do not fire twice.
     if (String(event.eventKeyAction) === '0') return;
     const controller = controllerRef.current;
     if (!controller) return;
+
+    // When the full placard + control pills are open, let Left/Right move native tvOS focus
+    // across the pills, and let Up / Down / Menu dismiss the overlay cleanly.
+    if (placardModeRef.current === 'full') {
+      switch (event.eventType) {
+        case 'menu':
+        case 'up':
+        case 'swipeUp':
+        case 'down':
+        case 'swipeDown':
+          hidePlacard();
+          break;
+        case 'playPause':
+          toggleHoldCurrent();
+          refreshFullPlacard();
+          break;
+      }
+      return;
+    }
 
     switch (event.eventType) {
       case 'right':
@@ -384,11 +427,9 @@ export default function App() {
           showToast('Beginning of session');
         }
         break;
-      case 'playPause': {
-        const nowHeld = controller.toggleHold();
-        showToast(nowHeld ? '⏸ Held (resumes in 30m)' : '▶ Resumed');
+      case 'playPause':
+        toggleHoldCurrent();
         break;
-      }
       case 'up':
       case 'swipeUp':
         cycleFrameMode('next');
@@ -398,16 +439,14 @@ export default function App() {
         break;
       case 'down':
       case 'swipeDown':
-        cycleCollectionFilter();
+      case 'select':
+        openFullPlacard();
         break;
       case 'longSelect':
         toggleFavoriteCurrent();
         break;
       case 'longDown':
         hideCurrentArtwork();
-        break;
-      case 'select':
-        handleSelect();
         break;
     }
   });
@@ -416,7 +455,12 @@ export default function App() {
   const renderedSlots = [slots.current, slots.incoming].filter((s): s is NonNullable<typeof s> => s !== null);
 
   return (
-    <Pressable style={styles.screen} hasTVPreferredFocus tvParallaxProperties={{ enabled: false }}>
+    <Pressable
+      style={styles.screen}
+      hasTVPreferredFocus={placardMode !== 'full'}
+      focusable={placardMode !== 'full'}
+      tvParallaxProperties={{ enabled: false }}
+    >
       {renderedSlots.map((slot) => {
         const isIncoming = slots.incoming?.requestId === slot.requestId;
         return (
@@ -450,6 +494,24 @@ export default function App() {
           isFavorite={favoriteIds.includes(activeEntry.entry.id)}
           isHeld={held}
           jitterX={placardJitterX}
+          onCycleFrame={() => {
+            cycleFrameMode('next');
+            refreshFullPlacard();
+          }}
+          onCycleCollection={() => {
+            cycleCollectionFilter();
+            refreshFullPlacard();
+          }}
+          onToggleFavorite={() => {
+            toggleFavoriteCurrent();
+            refreshFullPlacard();
+          }}
+          onToggleHold={() => {
+            toggleHoldCurrent();
+            refreshFullPlacard();
+          }}
+          onHideArtwork={hideCurrentArtwork}
+          onInteraction={refreshFullPlacard}
         />
       )}
 
