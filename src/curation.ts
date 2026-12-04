@@ -1,7 +1,200 @@
-import type { CatalogueEntry } from './catalogue';
+import {
+  MUSEUM_SHORT_NAMES,
+  type CatalogueEntry,
+  type MoodTag,
+  type MuseumSource,
+  type SubjectTag,
+} from './catalogue';
 import { shuffledOrder } from './session';
 
 export type CollectionFilter = 'color-paintings' | 'oil-paintings' | 'color-art' | 'prints-drawings' | 'all';
+
+export type ExhibitionId =
+  | 'all'
+  | 'impressionist-light'
+  | 'evening-nocturnes'
+  | 'japanese-woodblocks'
+  | 'nordic-dutch-seas'
+  | 'favorites';
+
+export type MuseumFilter = 'all' | MuseumSource;
+export type SubjectFilter = 'all' | Exclude<SubjectTag, 'mythology'>;
+export type OrientationFilter = 'all' | 'landscape' | 'portrait';
+export type MoodFilter = 'all' | MoodTag;
+export type SlidePace = '1m' | '5m' | '15m' | '30m' | 'stay';
+
+export type GalleryFilters = {
+  exhibition: ExhibitionId;
+  museum: MuseumFilter;
+  subject: SubjectFilter;
+  orientation: OrientationFilter;
+  mood: MoodFilter;
+  pace: SlidePace;
+};
+
+export const DEFAULT_GALLERY_FILTERS: GalleryFilters = {
+  exhibition: 'all',
+  museum: 'all',
+  subject: 'all',
+  orientation: 'all',
+  mood: 'all',
+  pace: '5m',
+};
+
+export const EXHIBITION_IDS: readonly ExhibitionId[] = [
+  'all',
+  'impressionist-light',
+  'evening-nocturnes',
+  'japanese-woodblocks',
+  'nordic-dutch-seas',
+  'favorites',
+];
+
+export const EXHIBITION_LABELS: Record<ExhibitionId, string> = {
+  all: 'All Galleries',
+  'impressionist-light': 'Impressionist Light',
+  'evening-nocturnes': 'Evening Nocturnes',
+  'japanese-woodblocks': 'Japanese Woodblocks',
+  'nordic-dutch-seas': 'Nordic & Dutch Seas',
+  favorites: 'Your Favorites',
+};
+
+export const MUSEUM_FILTERS: readonly MuseumFilter[] = ['all', 'cleveland', 'nga', 'smk', 'met'];
+export const MUSEUM_FILTER_LABELS: Record<MuseumFilter, string> = {
+  all: 'All (4)',
+  ...MUSEUM_SHORT_NAMES,
+};
+
+export const SUBJECT_FILTERS: readonly SubjectFilter[] = [
+  'all',
+  'landscape',
+  'seascape',
+  'portrait',
+  'still-life',
+  'cityscape',
+  'night',
+];
+export const SUBJECT_FILTER_LABELS: Record<SubjectFilter, string> = {
+  all: 'All',
+  landscape: 'Landscapes',
+  seascape: 'Seascapes',
+  portrait: 'Portraits',
+  'still-life': 'Still Life',
+  cityscape: 'Cityscapes',
+  night: 'Night',
+};
+
+export const ORIENTATION_FILTERS: readonly OrientationFilter[] = ['all', 'landscape', 'portrait'];
+export const ORIENTATION_FILTER_LABELS: Record<OrientationFilter, string> = {
+  all: 'All',
+  landscape: 'Landscape',
+  portrait: 'Portrait',
+};
+
+export const MOOD_FILTERS: readonly MoodFilter[] = ['all', 'dark', 'warm', 'cool', 'airy'];
+export const MOOD_FILTER_LABELS: Record<MoodFilter, string> = {
+  all: 'All',
+  dark: 'Dark OLED',
+  warm: 'Warm',
+  cool: 'Cool',
+  airy: 'Airy',
+};
+
+export const SLIDE_PACES: readonly SlidePace[] = ['1m', '5m', '15m', '30m', 'stay'];
+export const SLIDE_PACE_LABELS: Record<SlidePace, string> = {
+  '1m': '1 min',
+  '5m': '5 min',
+  '15m': '15 min',
+  '30m': '30 min',
+  stay: 'Stay',
+};
+export const SLIDE_PACE_MS: Record<SlidePace, number | null> = {
+  '1m': 60 * 1000,
+  '5m': 5 * 60 * 1000,
+  '15m': 15 * 60 * 1000,
+  '30m': 30 * 60 * 1000,
+  stay: null,
+};
+
+export function cycleValue<T>(list: readonly T[], current: T): T {
+  const idx = list.indexOf(current);
+  return list[(idx + 1) % list.length];
+}
+
+export function matchesGalleryFilters(
+  entry: CatalogueEntry,
+  filters: GalleryFilters,
+  favoriteIds: ReadonlySet<string> = new Set(),
+  baseCollectionFilter: CollectionFilter = DEFAULT_COLLECTION_FILTER
+): boolean {
+  // 1. Exhibition preset match
+  if (filters.exhibition === 'favorites') {
+    if (!favoriteIds.has(entry.id)) return false;
+  } else if (filters.exhibition === 'impressionist-light') {
+    if (!matchesCollectionFilter(entry, 'color-paintings')) return false;
+    const y = parseYear(entry.date);
+    const isImpStyle = /impressionis/i.test(entry.style ?? '');
+    if (!isImpStyle && (y === null || y < 1860 || y > 1925)) return false;
+  } else if (filters.exhibition === 'evening-nocturnes') {
+    if (!matchesCollectionFilter(entry, 'color-paintings')) return false;
+    if (entry.mood !== 'dark' && !entry.subjects?.includes('night')) return false;
+  } else if (filters.exhibition === 'japanese-woodblocks') {
+    const isJapanese =
+      entry.style === 'Japanese Ukiyo-e' || /\bJapanese\b/i.test(entry.artist) || /\bwoodblock\b/i.test(entry.technique ?? '');
+    if (!isJapanese) return false;
+  } else if (filters.exhibition === 'nordic-dutch-seas') {
+    if (!matchesCollectionFilter(entry, 'color-paintings')) return false;
+    const matchesNordicDutch =
+      entry.source === 'smk' ||
+      entry.style === 'Nordic & Danish' ||
+      entry.style === 'Dutch & Flemish' ||
+      /\b(Dutch|Flemish|Danish|Dansk|Norwegian|Swedish)\b/i.test(entry.artist) ||
+      Boolean(entry.subjects?.includes('seascape'));
+    if (!matchesNordicDutch) return false;
+  } else {
+    // Default 'all' exhibition respects the base collection filter (default Color Paintings).
+    if (!matchesCollectionFilter(entry, baseCollectionFilter)) return false;
+  }
+
+  // 2. Museum filter
+  if (filters.museum !== 'all' && entry.source !== filters.museum) {
+    return false;
+  }
+
+  // 3. Subject filter
+  if (filters.subject !== 'all' && !entry.subjects?.includes(filters.subject)) {
+    return false;
+  }
+
+  // 4. Orientation filter (16:9 TV fit)
+  if (filters.orientation === 'landscape' && entry.width <= entry.height * 1.05) {
+    return false;
+  }
+  if (filters.orientation === 'portrait' && entry.height <= entry.width * 1.05) {
+    return false;
+  }
+
+  // 5. Color & Mood filter
+  if (filters.mood !== 'all' && entry.mood !== filters.mood) {
+    return false;
+  }
+
+  return true;
+}
+
+/** Crisp short summary for the Bottom Deck / Wall Sidebar Collection button. */
+export function summarizeGalleryFilters(filters: GalleryFilters): string {
+  if (filters.exhibition !== 'all') {
+    return EXHIBITION_LABELS[filters.exhibition];
+  }
+  const parts: string[] = [];
+  if (filters.museum !== 'all') parts.push(MUSEUM_FILTER_LABELS[filters.museum]);
+  if (filters.subject !== 'all') parts.push(SUBJECT_FILTER_LABELS[filters.subject]);
+  if (filters.mood !== 'all') parts.push(MOOD_FILTER_LABELS[filters.mood]);
+  if (filters.orientation !== 'all') parts.push(ORIENTATION_FILTER_LABELS[filters.orientation]);
+  if (parts.length === 0) return 'Curated Galleries';
+  return parts.slice(0, 2).join(' · ');
+}
 
 export const COLLECTION_FILTERS: readonly CollectionFilter[] = [
   'color-paintings',
@@ -74,6 +267,7 @@ type CuratorOptions = {
   hiddenIds?: ReadonlySet<string>;
   seenIds?: ReadonlySet<string>;
   collectionFilter?: CollectionFilter;
+  galleryFilters?: GalleryFilters;
   random?: () => number;
 };
 
@@ -230,6 +424,7 @@ export class GalleryCurator {
   private hiddenIds: Set<string>;
   private seenIds: Set<string>;
   private collectionFilter: CollectionFilter;
+  private galleryFilters: GalleryFilters;
   private queue: CuratedItem[] = [];
   private roomOrder: number[] = [];
   private roomsBuilt = 0;
@@ -242,10 +437,13 @@ export class GalleryCurator {
     this.hiddenIds = new Set(options.hiddenIds ?? []);
     this.seenIds = new Set(options.seenIds ?? []);
     this.collectionFilter = options.collectionFilter ?? DEFAULT_COLLECTION_FILTER;
+    this.galleryFilters = options.galleryFilters ?? { ...DEFAULT_GALLERY_FILTERS };
 
     // Open with a matching bundled starter masterpiece for instant cold launch (<150ms).
     const starters = this.starterEntries.filter(
-      (e) => !this.hiddenIds.has(e.id) && matchesCollectionFilter(e, this.collectionFilter)
+      (e) =>
+        !this.hiddenIds.has(e.id) &&
+        matchesGalleryFilters(e, this.galleryFilters, this.favoriteIds, this.collectionFilter)
     );
     if (starters.length > 0) {
       const order = shuffledOrder(starters.length, this.random);
@@ -258,10 +456,20 @@ export class GalleryCurator {
     return this.collectionFilter;
   }
 
-  countMatching(filter: CollectionFilter = this.collectionFilter): number {
+  getGalleryFilters(): GalleryFilters {
+    return this.galleryFilters;
+  }
+
+  countMatching(
+    filter: CollectionFilter = this.collectionFilter,
+    galleryFilters: GalleryFilters = this.galleryFilters
+  ): number {
     let count = 0;
     for (const e of this.catalogue) {
-      if (!this.hiddenIds.has(e.id) && matchesCollectionFilter(e, filter)) {
+      if (
+        !this.hiddenIds.has(e.id) &&
+        matchesGalleryFilters(e, galleryFilters, this.favoriteIds, filter)
+      ) {
         count += 1;
       }
     }
@@ -271,6 +479,12 @@ export class GalleryCurator {
   setCollectionFilter(filter: CollectionFilter): void {
     if (this.collectionFilter === filter) return;
     this.collectionFilter = filter;
+    this.queue = [];
+    this.roomOrder = [];
+  }
+
+  setGalleryFilters(filters: GalleryFilters): void {
+    this.galleryFilters = { ...filters };
     this.queue = [];
     this.roomOrder = [];
   }
@@ -324,9 +538,11 @@ export class GalleryCurator {
 
   private availablePool(): CatalogueEntry[] {
     const visible = this.catalogue.filter(
-      (e) => !this.hiddenIds.has(e.id) && matchesCollectionFilter(e, this.collectionFilter)
+      (e) =>
+        !this.hiddenIds.has(e.id) &&
+        matchesGalleryFilters(e, this.galleryFilters, this.favoriteIds, this.collectionFilter)
     );
-    // Graceful fallback if a custom test catalogue has no entries matching the filter (e.g. untyped fixtures).
+    // Graceful fallback if a custom test catalogue or overly narrow filter combo has no matches.
     const base = visible.length > 0 ? visible : this.catalogue.filter((e) => !this.hiddenIds.has(e.id));
     if (base.length === 0) return [];
     const unseen = base.filter((e) => !this.seenIds.has(e.id));
@@ -378,8 +594,12 @@ export class GalleryCurator {
       }
     }
 
-    // Always include an open-archive discovery room for the active filter.
-    allRooms.push({ title: COLLECTION_FILTER_LABELS[this.collectionFilter], entries: pool });
+    // Always include an open-archive discovery room named after the active Exhibition / Filter.
+    const defaultRoomTitle =
+      this.galleryFilters.exhibition !== 'all'
+        ? EXHIBITION_LABELS[this.galleryFilters.exhibition]
+        : COLLECTION_FILTER_LABELS[this.collectionFilter];
+    allRooms.push({ title: defaultRoomTitle, entries: pool });
 
     if (this.roomOrder.length === 0 || this.roomOrder.some((i) => i >= allRooms.length)) {
       this.roomOrder = shuffledOrder(allRooms.length, this.random);

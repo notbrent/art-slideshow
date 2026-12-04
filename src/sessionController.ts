@@ -2,8 +2,12 @@ import type { CatalogueEntry, Size } from './catalogue';
 import {
   GalleryCurator,
   matchesCollectionFilter,
+  matchesGalleryFilters,
+  SLIDE_PACE_MS,
   type CollectionFilter,
   type CuratedItem,
+  type GalleryFilters,
+  type SlidePace,
 } from './curation';
 import { computeArtworkLayout, type ArtworkLayout, type FrameMode } from './frame';
 
@@ -93,6 +97,7 @@ export type SessionControllerOptions = {
   seenIds?: ReadonlySet<string>;
   initialFrameMode?: FrameMode;
   initialCollectionFilter?: CollectionFilter;
+  initialGalleryFilters?: GalleryFilters;
 };
 
 const MAX_HISTORY = 50;
@@ -125,6 +130,8 @@ export class SessionController {
   private lastFrameStyleId: string | undefined;
   private failures = 0;
   private held = false;
+  private stayOnArtwork = false;
+  private favoriteIdsSet: Set<string>;
 
   private current: Shown | null = null;
   private incoming: Shown | null = null;
@@ -153,15 +160,25 @@ export class SessionController {
     options: SessionControllerOptions = {}
   ) {
     this.starterEntries = options.starterEntries ?? [];
+    this.favoriteIdsSet = new Set(options.favoriteIds ?? []);
     this.curator = new GalleryCurator(catalogue, {
       starterEntries: this.starterEntries,
       favoriteIds: options.favoriteIds,
       hiddenIds: options.hiddenIds,
       seenIds: options.seenIds,
       collectionFilter: options.initialCollectionFilter,
+      galleryFilters: options.initialGalleryFilters,
       random: effects.random,
     });
-    this.config = config;
+    this.config = { ...config };
+    if (options.initialGalleryFilters) {
+      const paceMs = SLIDE_PACE_MS[options.initialGalleryFilters.pace];
+      if (paceMs === null) {
+        this.stayOnArtwork = true;
+      } else {
+        this.config.intervalMs = paceMs;
+      }
+    }
     this.fx = effects;
     this.frameMode = options.initialFrameMode ?? 'ambient-glow';
   }
@@ -178,8 +195,20 @@ export class SessionController {
     return this.curator.getCollectionFilter();
   }
 
+  getGalleryFilters(): GalleryFilters {
+    return this.curator.getGalleryFilters();
+  }
+
   countMatchingCollection(filter?: CollectionFilter): number {
     return this.curator.countMatching(filter);
+  }
+
+  countMatchingGallery(filters?: GalleryFilters): number {
+    return this.curator.countMatching(this.curator.getCollectionFilter(), filters);
+  }
+
+  isStayPace(): boolean {
+    return this.stayOnArtwork;
   }
 
   isHeld(): boolean {
@@ -469,7 +498,47 @@ export class SessionController {
     return matchingCount;
   }
 
+  /** Updates multi-museum Exhibitions, facet filters, and slide pace live. */
+  setGalleryFilters(filters: GalleryFilters): number {
+    this.curator.setGalleryFilters(filters);
+    this.applySlidePace(filters.pace);
+    const matchingCount = this.curator.countMatching(this.curator.getCollectionFilter(), filters);
+    const displayed = this.getDisplayed();
+    if (
+      matchingCount > 0 &&
+      this.state !== 'idle' &&
+      this.state !== 'paused' &&
+      displayed &&
+      !matchesGalleryFilters(displayed.entry, filters, this.favoriteIdsSet, this.curator.getCollectionFilter())
+    ) {
+      this.next(/* manual */ true);
+    } else if (this.state === 'showing') {
+      this.prefetchUpcoming();
+      if (this.current) {
+        this.armDisplayTimer(this.sessionId, this.current.requestId);
+      }
+    }
+    return matchingCount;
+  }
+
+  private applySlidePace(pace: SlidePace): void {
+    const ms = SLIDE_PACE_MS[pace];
+    if (ms === null) {
+      this.stayOnArtwork = true;
+      this.fx.clearTimeout(this.stepTimer);
+      this.stepTimer = undefined;
+    } else {
+      this.stayOnArtwork = false;
+      this.config.intervalMs = ms;
+    }
+  }
+
   setFavorite(id: string, isFavorite: boolean): void {
+    if (isFavorite) {
+      this.favoriteIdsSet.add(id);
+    } else {
+      this.favoriteIdsSet.delete(id);
+    }
     this.curator.setFavorite(id, isFavorite);
   }
 
@@ -568,9 +637,15 @@ export class SessionController {
 
   private armDisplayTimer(currentSession: number, reqId: number): void {
     this.fx.clearTimeout(this.stepTimer);
-    if (this.held) return;
+    if (this.held || this.stayOnArtwork) return;
     this.stepTimer = this.fx.setTimeout(() => {
-      if (this.sessionId === currentSession && this.state === 'showing' && this.current?.requestId === reqId && !this.held) {
+      if (
+        this.sessionId === currentSession &&
+        this.state === 'showing' &&
+        this.current?.requestId === reqId &&
+        !this.held &&
+        !this.stayOnArtwork
+      ) {
         this.next(/* manual */ false);
       }
     }, this.config.intervalMs);

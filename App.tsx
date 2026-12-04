@@ -19,11 +19,24 @@ import catalogueJson from './assets/catalogue.json';
 import { getTimeOfDayProfile } from './src/ambiance';
 import { filterCatalogue, type CatalogueEntry } from './src/catalogue';
 import {
-  COLLECTION_FILTER_LABELS,
-  COLLECTION_FILTERS,
+  cycleValue,
   DEFAULT_COLLECTION_FILTER,
-  nextCollectionFilter,
+  EXHIBITION_LABELS,
+  matchesCollectionFilter,
+  MOOD_FILTER_LABELS,
+  MOOD_FILTERS,
+  MUSEUM_FILTER_LABELS,
+  MUSEUM_FILTERS,
+  ORIENTATION_FILTER_LABELS,
+  ORIENTATION_FILTERS,
+  SLIDE_PACE_LABELS,
+  SLIDE_PACES,
+  SUBJECT_FILTER_LABELS,
+  SUBJECT_FILTERS,
+  summarizeGalleryFilters,
   type CollectionFilter,
+  type ExhibitionId,
+  type GalleryFilters,
 } from './src/curation';
 import {
   FRAME_MODES,
@@ -54,6 +67,7 @@ import {
 } from './src/storage';
 
 const catalogue = filterCatalogue(catalogueJson as CatalogueEntry[]);
+const TOTAL_COLOR_PAINTINGS = catalogue.filter((e) => matchesCollectionFilter(e, 'color-paintings')).length;
 
 /** How long each artwork is visible. Set EXPO_PUBLIC_INTERVAL_SECONDS at build time to test with a shorter one. */
 const INTERVAL_MS = parseIntervalMs(process.env.EXPO_PUBLIC_INTERVAL_SECONDS, 300);
@@ -117,6 +131,7 @@ function ArtSlideshowApp() {
   const initialMode: FrameMode = prefsRef.current.frameMode ?? timeProfile.defaultFrameMode;
   const initialCollectionFilter: CollectionFilter =
     prefsRef.current.collectionFilter ?? DEFAULT_COLLECTION_FILTER;
+  const initialGalleryFilters: GalleryFilters = prefsRef.current.galleryFilters;
   const initialPanelLayout: PanelLayout = prefsRef.current.panelLayout;
   const initialAutoCaption: boolean = prefsRef.current.autoCaption;
 
@@ -127,7 +142,8 @@ function ArtSlideshowApp() {
   const [ended, setEnded] = useState(false);
   const [held, setHeld] = useState(false);
   const [frameMode, setFrameModeState] = useState<FrameMode>(initialMode);
-  const [collectionFilter, setCollectionFilterState] = useState<CollectionFilter>(initialCollectionFilter);
+  const [galleryFilters, setGalleryFiltersState] = useState<GalleryFilters>(initialGalleryFilters);
+  const [matchingCount, setMatchingCount] = useState<number>(TOTAL_COLOR_PAINTINGS);
   const [panelLayout, setPanelLayoutState] = useState<PanelLayout>(initialPanelLayout);
   const [autoCaption, setAutoCaptionState] = useState<boolean>(initialAutoCaption);
   const autoCaptionRef = useRef<boolean>(initialAutoCaption);
@@ -147,11 +163,12 @@ function ArtSlideshowApp() {
   const orbitStepRef = useRef(0);
 
   // Samsung OLED-style continuous pixel shift: imperceptibly glides the entire framed stage
-  // along a 25-point clockwise 5×5 orbit (±6pt / ±12px at 4K) every 60s while Held (90s during
+  // along a 25-point clockwise 5×5 orbit (±6pt / ±12px at 4K) every 60s while Held/Stay (90s during
   // normal playback) so static frame edges and painting details never hammer identical subpixels.
+  const isStationaryMode = held || galleryFilters.pace === 'stay';
   useEffect(() => {
     if (ended) return;
-    const intervalMs = pixelShiftIntervalMs(held);
+    const intervalMs = pixelShiftIntervalMs(isStationaryMode);
     const id = setInterval(() => {
       if (AppState.currentState !== 'active') return;
       orbitStepRef.current += 1;
@@ -172,15 +189,19 @@ function ArtSlideshowApp() {
       ]).start();
     }, intervalMs);
     return () => clearInterval(id);
-  }, [ended, held, orbitX, orbitY]);
+  }, [ended, isStationaryMode, orbitX, orbitY]);
 
   useEffect(() => {
     Observe.setGlobalAttributes({
       frame_mode: frameMode,
-      collection_filter: collectionFilter,
+      exhibition: galleryFilters.exhibition,
+      museum_filter: galleryFilters.museum,
+      orientation_filter: galleryFilters.orientation,
+      mood_filter: galleryFilters.mood,
+      slide_pace: galleryFilters.pace,
       panel_layout: panelLayout,
     });
-  }, [frameMode, collectionFilter, panelLayout]);
+  }, [frameMode, galleryFilters, panelLayout]);
 
   // Per-requestId Animated.Value map so promoting `incoming` -> `current` keeps the exact
   // native Image view mounted at opacity 1 with zero blink or re-decode.
@@ -206,14 +227,14 @@ function ArtSlideshowApp() {
     setPlacardMode('hidden');
   }, []);
 
-  const showPlacard = useCallback((mode: 'caption' | 'full') => {
+  const showPlacard = useCallback((mode: 'caption' | 'full' | 'exhibitions') => {
     clearTimeout(placardTimer.current);
-    // Keep the interactive full placard strictly centered (zero horizontal shift);
+    // Keep interactive overlays strictly centered (zero horizontal shift);
     // only vary subtle horizontal offset on the brief auto-caption for OLED wear safety.
     setPlacardJitterX(mode === 'caption' ? Math.round((Math.random() * 2 - 1) * 28) : 0);
     placardModeRef.current = mode;
     setPlacardMode(mode);
-    const duration = mode === 'full' ? PLACARD_DURATION_MS : CAPTION_DURATION_MS;
+    const duration = mode === 'caption' ? CAPTION_DURATION_MS : PLACARD_DURATION_MS;
     placardTimer.current = setTimeout(() => {
       placardModeRef.current = 'hidden';
       setPlacardMode('hidden');
@@ -290,9 +311,9 @@ function ArtSlideshowApp() {
             savePreferences(prefsRef.current);
           }
           // Show a brief museum caption when each piece appears (if Auto Title is enabled),
-          // or keep the full placard refreshed if already open.
-          if (placardModeRef.current === 'full') {
-            showPlacard('full');
+          // or keep an interactive overlay refreshed if already open.
+          if (placardModeRef.current === 'full' || placardModeRef.current === 'exhibitions') {
+            showPlacard(placardModeRef.current);
           } else if (autoCaptionRef.current) {
             showPlacard('caption');
           }
@@ -373,9 +394,19 @@ function ArtSlideshowApp() {
         seenIds: new Set(prefs.seenIds),
         initialFrameMode: initialMode,
         initialCollectionFilter,
+        initialGalleryFilters: process.env.EXPO_PUBLIC_INTERVAL_SECONDS
+          ? { ...initialGalleryFilters, pace: '5m' }
+          : initialGalleryFilters,
       }
     );
   }
+
+  useEffect(() => {
+    const controller = controllerRef.current;
+    if (controller) {
+      setMatchingCount(controller.countMatchingGallery(galleryFilters));
+    }
+  }, [galleryFilters, favoriteIds]);
 
   useEffect(() => {
     const controller = controllerRef.current!;
@@ -400,16 +431,24 @@ function ArtSlideshowApp() {
     };
   }, []);
 
+  const dismissModal = useCallback(() => {
+    if (placardModeRef.current === 'exhibitions') {
+      showPlacard('full');
+      return;
+    }
+    hidePlacard();
+  }, [hidePlacard, showPlacard]);
+
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (placardModeRef.current === 'full') {
-        hidePlacard();
+      if (placardModeRef.current === 'full' || placardModeRef.current === 'exhibitions') {
+        dismissModal();
         return true;
       }
       return false;
     });
     return () => subscription.remove();
-  }, [hidePlacard]);
+  }, [dismissModal]);
 
   const toggleHoldCurrent = useCallback(() => {
     const controller = controllerRef.current;
@@ -476,19 +515,84 @@ function ArtSlideshowApp() {
     showToast(`Panel: ${PANEL_LAYOUT_LABELS[next]}`);
   }, [showToast]);
 
-  const cycleCollectionFilter = useCallback(() => {
-    const controller = controllerRef.current;
-    if (!controller || !prefsRef.current) return;
-    const next = nextCollectionFilter(controller.getCollectionFilter());
-    const count = controller.setCollectionFilter(next);
-    setCollectionFilterState(next);
-    prefsRef.current = { ...prefsRef.current, collectionFilter: next };
-    savePreferences(prefsRef.current);
-    const index = COLLECTION_FILTERS.indexOf(next) + 1;
-    showToast(
-      `Collection: ${COLLECTION_FILTER_LABELS[next]} (${count.toLocaleString()} works · ${index}/${COLLECTION_FILTERS.length})`
+  const applyGalleryFilters = useCallback(
+    (next: GalleryFilters, toastPrefix?: string) => {
+      const controller = controllerRef.current;
+      if (!controller || !prefsRef.current) return;
+      const count = controller.setGalleryFilters(next);
+      setGalleryFiltersState(next);
+      setMatchingCount(count);
+      prefsRef.current = { ...prefsRef.current, galleryFilters: next };
+      savePreferences(prefsRef.current);
+      if (toastPrefix) {
+        if (count === 0) {
+          showToast(`${toastPrefix} (0 matches — broaden filters)`);
+        } else {
+          showToast(`${toastPrefix} (${count.toLocaleString()} works)`);
+        }
+      }
+    },
+    [showToast]
+  );
+
+  const selectExhibition = useCallback(
+    (id: Exclude<ExhibitionId, 'all'>) => {
+      const isTogglingOff = galleryFilters.exhibition === id;
+      const nextExhibition: ExhibitionId = isTogglingOff ? 'all' : id;
+      const next: GalleryFilters = {
+        ...galleryFilters,
+        exhibition: nextExhibition,
+        museum: 'all',
+        subject: 'all',
+        mood: 'all',
+      };
+      applyGalleryFilters(next, EXHIBITION_LABELS[nextExhibition]);
+    },
+    [applyGalleryFilters, galleryFilters]
+  );
+
+  const cycleMuseumFilter = useCallback(() => {
+    const nextMuseum = cycleValue(MUSEUM_FILTERS, galleryFilters.museum);
+    applyGalleryFilters(
+      { ...galleryFilters, museum: nextMuseum },
+      `Museum: ${MUSEUM_FILTER_LABELS[nextMuseum]}`
     );
-  }, [showToast]);
+  }, [applyGalleryFilters, galleryFilters]);
+
+  const cycleSubjectFilter = useCallback(() => {
+    const nextSubject = cycleValue(SUBJECT_FILTERS, galleryFilters.subject);
+    applyGalleryFilters(
+      { ...galleryFilters, subject: nextSubject },
+      `Subject: ${SUBJECT_FILTER_LABELS[nextSubject]}`
+    );
+  }, [applyGalleryFilters, galleryFilters]);
+
+  const cycleOrientationFilter = useCallback(() => {
+    const nextOrientation = cycleValue(ORIENTATION_FILTERS, galleryFilters.orientation);
+    applyGalleryFilters(
+      { ...galleryFilters, orientation: nextOrientation },
+      `Fit: ${ORIENTATION_FILTER_LABELS[nextOrientation]}`
+    );
+  }, [applyGalleryFilters, galleryFilters]);
+
+  const cycleMoodFilter = useCallback(() => {
+    const nextMood = cycleValue(MOOD_FILTERS, galleryFilters.mood);
+    applyGalleryFilters(
+      { ...galleryFilters, mood: nextMood },
+      `Mood: ${MOOD_FILTER_LABELS[nextMood]}`
+    );
+  }, [applyGalleryFilters, galleryFilters]);
+
+  const cyclePaceFilter = useCallback(() => {
+    const nextPace = cycleValue(SLIDE_PACES, galleryFilters.pace);
+    const next: GalleryFilters = { ...galleryFilters, pace: nextPace };
+    applyGalleryFilters(next);
+    showToast(
+      nextPace === 'stay'
+        ? 'Pace: Stay on artwork (Pixel Shift active)'
+        : `Pace: ${SLIDE_PACE_LABELS[nextPace]}`
+    );
+  }, [applyGalleryFilters, galleryFilters, showToast]);
 
   const openFullPlacard = useCallback(() => {
     const controller = controllerRef.current;
@@ -502,8 +606,9 @@ function ArtSlideshowApp() {
     }
   }, [showPlacard]);
 
-  const refreshFullPlacard = useCallback(() => {
-    if (placardModeRef.current !== 'full') return;
+  const refreshActiveModal = useCallback(() => {
+    const mode = placardModeRef.current;
+    if (mode !== 'full' && mode !== 'exhibitions') return;
     clearTimeout(placardTimer.current);
     placardTimer.current = setTimeout(() => {
       placardModeRef.current = 'hidden';
@@ -517,16 +622,16 @@ function ArtSlideshowApp() {
     const controller = controllerRef.current;
     if (!controller) return;
 
-    // When the full Liquid Glass panel modal is open, let Left/Right/Up/Down move native tvOS focus
-    // freely across both rows (Bottom Deck) or the vertical list (Wall Sidebar); Back closes natively.
-    if (placardModeRef.current === 'full') {
+    // When either the full Liquid Glass panel or Exhibitions overlay modal is open, let Left/Right/Up/Down
+    // move native tvOS focus freely; Back dismisses/returns cleanly.
+    if (placardModeRef.current === 'full' || placardModeRef.current === 'exhibitions') {
       switch (event.eventType) {
         case 'menu':
-          hidePlacard();
+          dismissModal();
           break;
         case 'playPause':
           toggleHoldCurrent();
-          refreshFullPlacard();
+          refreshActiveModal();
           break;
       }
       return;
@@ -571,12 +676,14 @@ function ArtSlideshowApp() {
   const renderedSlots = [slots.current, slots.incoming].filter((s): s is NonNullable<typeof s> => s !== null);
   const statusMessage = toast ?? (loadingSlow ? 'Loading artwork…' : null);
 
+  const isModalVisible = placardMode === 'full' || placardMode === 'exhibitions';
+
   return (
     <ObserveErrorBoundary fallback={() => <View style={styles.screen} />}>
       <Pressable
         style={styles.screen}
-        hasTVPreferredFocus={placardMode !== 'full'}
-        focusable={placardMode !== 'full'}
+        hasTVPreferredFocus={!isModalVisible}
+        focusable={!isModalVisible}
         tvParallaxProperties={{ enabled: false }}
       >
         <Animated.View
@@ -616,45 +723,70 @@ function ArtSlideshowApp() {
             entry={activeEntry.entry}
             roomTitle={activeEntry.roomTitle}
             frameLabel={FRAME_MODE_LABELS[frameMode]}
-            collectionLabel={COLLECTION_FILTER_LABELS[collectionFilter]}
+            collectionLabel={summarizeGalleryFilters(galleryFilters)}
             panelLayout={panelLayout}
             autoCaption={autoCaption}
             mode={placardMode}
             isFavorite={favoriteIds.includes(activeEntry.entry.id)}
-            isHeld={held}
+            isHeld={held || galleryFilters.pace === 'stay'}
             jitterX={placardJitterX}
             toastMessage={statusMessage}
-            onDismiss={hidePlacard}
+            galleryFilters={galleryFilters}
+            matchingCount={matchingCount}
+            totalPaintingsCount={TOTAL_COLOR_PAINTINGS}
+            favoriteCount={favoriteIds.length}
+            onDismiss={dismissModal}
             onCycleFrame={() => {
               cycleFrameMode('next');
-              refreshFullPlacard();
+              refreshActiveModal();
             }}
-            onCycleCollection={() => {
-              cycleCollectionFilter();
-              refreshFullPlacard();
+            onOpenExhibitions={() => showPlacard('exhibitions')}
+            onSelectExhibition={(id) => {
+              selectExhibition(id);
+              refreshActiveModal();
+            }}
+            onCycleMuseum={() => {
+              cycleMuseumFilter();
+              refreshActiveModal();
+            }}
+            onCycleSubject={() => {
+              cycleSubjectFilter();
+              refreshActiveModal();
+            }}
+            onCycleOrientation={() => {
+              cycleOrientationFilter();
+              refreshActiveModal();
+            }}
+            onCycleMood={() => {
+              cycleMoodFilter();
+              refreshActiveModal();
+            }}
+            onCyclePace={() => {
+              cyclePaceFilter();
+              refreshActiveModal();
             }}
             onToggleAutoCaption={() => {
               toggleAutoCaptionPref();
-              refreshFullPlacard();
+              refreshActiveModal();
             }}
             onTogglePanelLayout={() => {
               togglePanelLayoutPref();
-              refreshFullPlacard();
+              refreshActiveModal();
             }}
             onToggleFavorite={() => {
               toggleFavoriteCurrent();
-              refreshFullPlacard();
+              refreshActiveModal();
             }}
             onToggleHold={() => {
               toggleHoldCurrent();
-              refreshFullPlacard();
+              refreshActiveModal();
             }}
             onHideArtwork={hideCurrentArtwork}
-            onInteraction={refreshFullPlacard}
+            onInteraction={refreshActiveModal}
           />
         )}
 
-        {placardMode !== 'full' && <StatusPill message={statusMessage} />}
+        {!isModalVisible && <StatusPill message={statusMessage} />}
       </Pressable>
     </ObserveErrorBoundary>
   );

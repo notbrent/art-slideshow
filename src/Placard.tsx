@@ -16,10 +16,12 @@ import {
 } from 'react-native';
 
 import { formatArtist } from './ambiance';
-import type { CatalogueEntry } from './catalogue';
+import { museumDisplayName, type CatalogueEntry } from './catalogue';
+import type { ExhibitionId, GalleryFilters } from './curation';
+import { ExhibitionsOverlay } from './ExhibitionsOverlay';
 import type { PanelLayout } from './preferences';
 
-export type PlacardMode = 'hidden' | 'caption' | 'full';
+export type PlacardMode = 'hidden' | 'caption' | 'full' | 'exhibitions';
 
 const LIQUID_GLASS_SUPPORTED = isLiquidGlassAvailable();
 
@@ -108,9 +110,19 @@ type PlacardProps = {
   jitterX: number;
   /** Toast message rendered inside the modal layer while the full placard is open. */
   toastMessage?: string | null;
+  galleryFilters: GalleryFilters;
+  matchingCount: number;
+  totalPaintingsCount: number;
+  favoriteCount: number;
   onDismiss: () => void;
   onCycleFrame: () => void;
-  onCycleCollection: () => void;
+  onOpenExhibitions: () => void;
+  onSelectExhibition: (id: Exclude<ExhibitionId, 'all'>) => void;
+  onCycleMuseum: () => void;
+  onCycleSubject: () => void;
+  onCycleOrientation: () => void;
+  onCycleMood: () => void;
+  onCyclePace: () => void;
   onToggleAutoCaption: () => void;
   onTogglePanelLayout: () => void;
   onToggleFavorite: () => void;
@@ -357,9 +369,19 @@ export function MuseumPlacard({
   isHeld,
   jitterX,
   toastMessage,
+  galleryFilters,
+  matchingCount,
+  totalPaintingsCount,
+  favoriteCount,
   onDismiss,
   onCycleFrame,
-  onCycleCollection,
+  onOpenExhibitions,
+  onSelectExhibition,
+  onCycleMuseum,
+  onCycleSubject,
+  onCycleOrientation,
+  onCycleMood,
+  onCyclePace,
   onToggleAutoCaption,
   onTogglePanelLayout,
   onToggleFavorite,
@@ -370,10 +392,13 @@ export function MuseumPlacard({
   const { width: screenWidth } = useWindowDimensions();
   const isCaption = mode === 'caption';
   const isFull = mode === 'full';
+  const isExhibitions = mode === 'exhibitions';
+  const isModalOpen = isFull || isExhibitions;
   const captionOpacity = useRef(new Animated.Value(0)).current;
   const [focusHint, setFocusHint] = useState('Cycle museum frame style');
 
   const artist = formatArtist(entry.artist);
+  const museumName = museumDisplayName(entry.source);
 
   useEffect(() => {
     Animated.timing(captionOpacity, {
@@ -397,7 +422,7 @@ export function MuseumPlacard({
   const deckMetaLine = [artist.name || 'Artist unknown', entry.date, formattedTechnique]
     .filter(Boolean)
     .join('  ·  ');
-  const accessibilityLabel = [entry.title, ...subtitleParts, 'Cleveland Museum of Art'].join('. ');
+  const accessibilityLabel = [entry.title, ...subtitleParts, museumName].join('. ');
 
   const deckWidth = Math.min(DECK_WIDTH, Math.max(780, screenWidth - 160));
   const captionWidth = Math.min(CAPTION_WIDTH, Math.max(680, screenWidth - 160));
@@ -452,15 +477,38 @@ export function MuseumPlacard({
       <Modal
         transparent
         animationType="fade"
-        visible={isFull}
+        visible={isModalOpen}
         onRequestClose={onDismiss}
       >
         <View
-          style={panelLayout === 'sidebar' ? styles.sidebarBackdrop : styles.deckBackdrop}
+          style={
+            isExhibitions
+              ? styles.exhibitionsBackdrop
+              : panelLayout === 'sidebar'
+                ? styles.sidebarBackdrop
+                : styles.deckBackdrop
+          }
         >
           <StatusPill message={toastMessage ?? null} />
 
-          {panelLayout === 'deck' ? (
+          {isExhibitions ? (
+            <ExhibitionsOverlay
+              key="panel-exhibitions"
+              GlassSurface={GlassSurface}
+              filters={galleryFilters}
+              matchingCount={matchingCount}
+              totalPaintingsCount={totalPaintingsCount}
+              favoriteCount={favoriteCount}
+              visible={isExhibitions}
+              onSelectExhibition={onSelectExhibition}
+              onCycleMuseum={onCycleMuseum}
+              onCycleSubject={onCycleSubject}
+              onCycleOrientation={onCycleOrientation}
+              onCycleMood={onCycleMood}
+              onCyclePace={onCyclePace}
+              onInteraction={onInteraction}
+            />
+          ) : panelLayout === 'deck' ? (
             <View key="panel-deck" style={[styles.deckStack, { width: deckWidth }]}>
               {/* Upper Liquid Glass Artwork Card + Inline Circular Quick Actions */}
               {/* Full-width TVFocusGuideView ensures pressing Up from ANY bottom segment (Frame, Collection, Auto Title) moves focus cleanly into the action buttons above. */}
@@ -472,7 +520,7 @@ export function MuseumPlacard({
                   <View style={styles.deckInfoTextCol}>
                     <View style={styles.eyebrowRow}>
                       <Text style={styles.eyebrow}>
-                        {`${roomTitle.toUpperCase()}  ·  CLEVELAND MUSEUM OF ART`}
+                        {`${roomTitle.toUpperCase()}  ·  ${museumName.toUpperCase()}`}
                       </Text>
                       {isFavorite && <Text style={styles.badge}>SAVED</Text>}
                       {isHeld && <Text style={styles.badge}>HELD</Text>}
@@ -539,11 +587,11 @@ export function MuseumPlacard({
                   <DeckSegment
                     icon="square.stack"
                     primary={collectionLabel}
-                    secondary="Collection"
+                    secondary="Exhibitions"
                     width={segCollectionWidth}
                     focusable={isFull}
-                    onPress={onCycleCollection}
-                    onFocus={() => handleFocus('Filter artwork collection')}
+                    onPress={onOpenExhibitions}
+                    onFocus={() => handleFocus('Browse Curated Exhibitions & filters (Museums, Subject, Fit, Mood, Pace)')}
                   />
                   <DeckSegment
                     icon="text.bubble"
@@ -591,7 +639,7 @@ export function MuseumPlacard({
                     {detailParts.join('  ·  ')}
                   </Text>
                 )}
-                <Text style={styles.sidebarSource}>Cleveland Museum of Art · CC0</Text>
+                <Text style={styles.sidebarSource}>{`${museumName} · CC0`}</Text>
 
                 <View style={styles.sidebarList}>
                   <SidebarRow
@@ -605,11 +653,11 @@ export function MuseumPlacard({
                   />
                   <SidebarRow
                     icon="square.stack"
-                    label="Collection"
+                    label="Exhibitions"
                     value={collectionLabel}
                     focusable={isFull}
-                    onPress={onCycleCollection}
-                    onFocus={() => handleFocus('Filter artwork collection')}
+                    onPress={onOpenExhibitions}
+                    onFocus={() => handleFocus('Browse Curated Exhibitions & filters')}
                   />
                   <SidebarRow
                     icon="text.bubble"
@@ -771,6 +819,10 @@ const styles = StyleSheet.create({
   },
 
   /* ===== Layout 1: Two-Tier Apple TV+ Bottom Deck ===== */
+  exhibitionsBackdrop: {
+    flex: 1,
+    backgroundColor: 'transparent',
+  },
   deckBackdrop: {
     flex: 1,
     backgroundColor: 'transparent',

@@ -18,7 +18,7 @@ An Apple TV (tvOS) app built with Expo SDK 58 and `react-native-tvos` that turns
 |---|---|
 | ![Museum Salon Wall](docs/screenshots/salon-wall.jpg) | ![Obsidian Mat Frame](docs/screenshots/obsidian-mat.jpg) |
 
-The bundled catalogue holds 14,805 CC0 paintings, drawings, and prints from the [Cleveland Museum of Art's open access collection](https://www.clevelandart.org/open-access) (enriched with artwork type & medium so **Color Paintings** is the default collection, with 5 switchable collections up to the full archive). Every work is high enough resolution that a 4K (`3840×2160`) screen never enlarges it, and four iconic CC0 works are bundled locally for instant cold start and seamless offline fallback.
+The bundled catalogue holds **19,665 CC0 artworks** (**7,629 color paintings**) across four public-domain museum collections — the [Cleveland Museum of Art](https://www.clevelandart.org/open-access) (`14,805`), the [National Gallery of Art](https://github.com/NationalGalleryOfArt/opendata) (`2,894`), [SMK — National Gallery of Denmark](https://open.smk.dk) (`1,900`), and [The Metropolitan Museum of Art](https://github.com/metmuseum/openaccess) curated highlights (`66`). Every work is delivered at 4K-ready resolution, and four iconic CC0 works are bundled locally for instant cold start and seamless offline fallback.
 
 Apple TV only. The app displays art while it is open in the foreground; it is not a system tvOS screensaver and does not run while the Apple TV sleeps.
 
@@ -48,7 +48,7 @@ EXPO_PUBLIC_INTERVAL_SECONDS=15 bun run tvos
 ## Commands
 
 ```sh
-# Run all unit tests (39 tests)
+# Run all unit tests (40 tests)
 bun test
 
 # Typecheck
@@ -83,12 +83,15 @@ bunx eas-cli build --platform ios --profile production --auto-submit
 - **Wall Sidebar** — compact floating left-edge Liquid Glass gallery placard leaving the artwork unobstructed; switch freely between **Bottom Deck** and **Wall Sidebar** right from the panel
 - **Auto Title (`On` / `Off`)** — toggle whether a brief title caption automatically fades in on slide changes (press **Down** or **Select** anytime to inspect a piece)
 
-### 5 Collection Filters
-- **Color Paintings** *(default)* — 2,769 colorful paintings (filters out monochrome prints, etchings, drawings, and ink scrolls)
-- **Oil & Canvas** — 941 oil, acrylic, tempera, watercolor, gouache, and pastel paintings
-- **All Color Works** — 4,844 colorful paintings plus color prints and drawings
-- **Prints & Drawings** — 11,779 prints, etchings, engravings, and drawings
-- **Full Archive** — all 14,805 works
+### Curated Exhibitions & Quick Filter Bar
+Opening **Exhibitions** from either the Bottom Deck or Wall Sidebar presents a visual 1-click **Curated Exhibitions** ribbon above a floating Liquid Glass 5-pill filter capsule:
+- **5 Curated Exhibitions**: **Impressionist Light**, **Evening Nocturnes** *(Dark OLED Palette)*, **Japanese Woodblocks**, **Nordic & Dutch Seas**, and **★ Your Favorites**
+- **5 Composable Quick Filters**:
+  - **Museum** — All (4), Cleveland, National Gallery, SMK Denmark, The Met
+  - **Subject** — All, Landscapes, Seascapes, Portraits, Still Life, Cityscapes, Night
+  - **Fit** — All, Landscape *(16:9 friendly)*, Portrait
+  - **Mood** — All, Dark OLED, Warm, Cool, Airy
+  - **Pace** — 1 min, 5 min, 15 min, 30 min, or **Stay** *(holds indefinitely with 60s Samsung OLED-style pixel orbiting)*
 
 </details>
 
@@ -164,4 +167,4 @@ The builder keeps only records whose `share_license_status` is `CC0`. It uses th
 
 ## License
 
-The catalogue data and artwork images come from the Cleveland Museum of Art under [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
+The catalogue data and artwork images come under [CC0](https://creativecommons.org/publicdomain/zero/1.0/) from the Cleveland Museum of Art, National Gallery of Art, SMK — National Gallery of Denmark, and The Metropolitan Museum of Art.

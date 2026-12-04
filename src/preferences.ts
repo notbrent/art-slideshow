@@ -1,4 +1,21 @@
-import { COLLECTION_FILTERS, type CollectionFilter } from './curation';
+import {
+  COLLECTION_FILTERS,
+  DEFAULT_GALLERY_FILTERS,
+  EXHIBITION_IDS,
+  MOOD_FILTERS,
+  MUSEUM_FILTERS,
+  ORIENTATION_FILTERS,
+  SLIDE_PACES,
+  SUBJECT_FILTERS,
+  type CollectionFilter,
+  type ExhibitionId,
+  type GalleryFilters,
+  type MoodFilter,
+  type MuseumFilter,
+  type OrientationFilter,
+  type SlidePace,
+  type SubjectFilter,
+} from './curation';
 import { FRAME_MODES, LEGACY_FRAME_MODE_MAP, type FrameMode } from './frame';
 
 export type PanelLayout = 'deck' | 'sidebar';
@@ -19,6 +36,7 @@ export function togglePanelLayout(current: PanelLayout): PanelLayout {
 export type GalleryPreferences = {
   frameMode: FrameMode | null;
   collectionFilter: CollectionFilter | null;
+  galleryFilters: GalleryFilters;
   panelLayout: PanelLayout;
   autoCaption: boolean;
   favoriteIds: string[];
@@ -32,11 +50,27 @@ export function emptyPreferences(): GalleryPreferences {
   return {
     frameMode: null,
     collectionFilter: null,
+    galleryFilters: { ...DEFAULT_GALLERY_FILTERS },
     panelLayout: DEFAULT_PANEL_LAYOUT,
     autoCaption: true,
     favoriteIds: [],
     hiddenIds: [],
     seenIds: [],
+  };
+}
+
+function sanitizeGalleryFilters(raw: unknown): GalleryFilters {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_GALLERY_FILTERS };
+  const obj = raw as Record<string, unknown>;
+  const pick = <T extends string>(val: unknown, allowed: readonly T[], fallback: T): T =>
+    typeof val === 'string' && (allowed as readonly string[]).includes(val) ? (val as T) : fallback;
+  return {
+    exhibition: pick<ExhibitionId>(obj.exhibition, EXHIBITION_IDS, DEFAULT_GALLERY_FILTERS.exhibition),
+    museum: pick<MuseumFilter>(obj.museum, MUSEUM_FILTERS, DEFAULT_GALLERY_FILTERS.museum),
+    subject: pick<SubjectFilter>(obj.subject, SUBJECT_FILTERS, DEFAULT_GALLERY_FILTERS.subject),
+    orientation: pick<OrientationFilter>(obj.orientation, ORIENTATION_FILTERS, DEFAULT_GALLERY_FILTERS.orientation),
+    mood: pick<MoodFilter>(obj.mood, MOOD_FILTERS, DEFAULT_GALLERY_FILTERS.mood),
+    pace: pick<SlidePace>(obj.pace, SLIDE_PACES, DEFAULT_GALLERY_FILTERS.pace),
   };
 }
 
@@ -70,6 +104,7 @@ export function sanitizePreferences(raw: unknown): GalleryPreferences {
   return {
     frameMode,
     collectionFilter,
+    galleryFilters: sanitizeGalleryFilters(obj.galleryFilters),
     panelLayout,
     autoCaption,
     favoriteIds: toStringList(obj.favoriteIds),

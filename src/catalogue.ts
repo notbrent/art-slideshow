@@ -1,4 +1,33 @@
-/** One artwork image the app can show. The app reads nothing else about a museum. */
+export type MuseumSource = 'cleveland' | 'nga' | 'smk' | 'met';
+
+export const MUSEUM_SOURCES: readonly MuseumSource[] = ['cleveland', 'nga', 'smk', 'met'];
+
+export const MUSEUM_FULL_NAMES: Record<string, string> = {
+  cleveland: 'Cleveland Museum of Art',
+  nga: 'National Gallery of Art',
+  smk: 'SMK · National Gallery of Denmark',
+  met: 'The Metropolitan Museum of Art',
+};
+
+export const MUSEUM_SHORT_NAMES: Record<MuseumSource, string> = {
+  cleveland: 'Cleveland',
+  nga: 'National Gallery',
+  smk: 'SMK Denmark',
+  met: 'The Met',
+};
+
+export type SubjectTag =
+  | 'landscape'
+  | 'seascape'
+  | 'portrait'
+  | 'still-life'
+  | 'cityscape'
+  | 'night'
+  | 'mythology';
+
+export type MoodTag = 'dark' | 'warm' | 'cool' | 'airy';
+
+/** One artwork image the app can show. */
 export type CatalogueEntry = {
   id: string;
   source: string;
@@ -16,7 +45,17 @@ export type CatalogueEntry = {
   type?: string;
   /** Specific medium/technique when available (e.g. 'oil on canvas', 'color woodblock print'). */
   technique?: string;
+  /** Normalized subject/theme tags across museums. */
+  subjects?: SubjectTag[];
+  /** Dominant palette/luminance mood ('dark' | 'warm' | 'cool' | 'airy'). */
+  mood?: MoodTag;
+  /** Normalized art movement / regional school (e.g. 'Impressionism', 'Nordic', 'Dutch Golden Age'). */
+  style?: string;
 };
+
+export function museumDisplayName(source: string): string {
+  return MUSEUM_FULL_NAMES[source] ?? 'Public Domain Collection';
+}
 
 export type Size = { width: number; height: number };
 

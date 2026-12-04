@@ -4,10 +4,13 @@ import type { CatalogueEntry } from './catalogue';
 import {
   artistKey,
   artworkWeight,
+  DEFAULT_GALLERY_FILTERS,
   GalleryCurator,
   matchesCollectionFilter,
+  matchesGalleryFilters,
   nextCollectionFilter,
   parseYear,
+  summarizeGalleryFilters,
 } from './curation';
 
 function makeWork(id: string, overrides: Partial<CatalogueEntry> = {}): CatalogueEntry {
@@ -96,4 +99,70 @@ test('matchesCollectionFilter separates colorful paintings from monochrome print
 
   expect(nextCollectionFilter('color-paintings')).toBe('oil-paintings');
   expect(nextCollectionFilter('all')).toBe('color-paintings');
+});
+
+test('matchesGalleryFilters composes curated exhibitions with museum, subject, orientation, and mood filters', () => {
+  const ngaNocturne = makeWork('nga:1', {
+    source: 'nga',
+    width: 3840,
+    height: 2160,
+    subjects: ['night', 'seascape'],
+    mood: 'dark',
+    date: '1882',
+  });
+  const smkPortrait = makeWork('smk:1', {
+    source: 'smk',
+    width: 2000,
+    height: 2800,
+    subjects: ['portrait'],
+    mood: 'warm',
+    style: 'Nordic & Danish',
+    date: '1840',
+  });
+  const ukiyoe = makeWork('cma:1', {
+    source: 'cleveland',
+    type: 'Print',
+    technique: 'color woodblock print',
+    artist: 'Utagawa Hiroshige (Japanese, 1797–1858)',
+    style: 'Japanese Ukiyo-e',
+    subjects: ['landscape'],
+    width: 3200,
+    height: 2100,
+    date: '1833',
+  });
+
+  // Evening Nocturnes exhibition
+  const nocturneFilters = { ...DEFAULT_GALLERY_FILTERS, exhibition: 'evening-nocturnes' as const };
+  expect(matchesGalleryFilters(ngaNocturne, nocturneFilters)).toBe(true);
+  expect(matchesGalleryFilters(smkPortrait, nocturneFilters)).toBe(false);
+
+  // Japanese Woodblocks exhibition
+  const ukiyoeFilters = { ...DEFAULT_GALLERY_FILTERS, exhibition: 'japanese-woodblocks' as const };
+  expect(matchesGalleryFilters(ukiyoe, ukiyoeFilters)).toBe(true);
+  expect(matchesGalleryFilters(ngaNocturne, ukiyoeFilters)).toBe(false);
+
+  // Nordic & Dutch Seas exhibition
+  const nordicFilters = { ...DEFAULT_GALLERY_FILTERS, exhibition: 'nordic-dutch-seas' as const };
+  expect(matchesGalleryFilters(smkPortrait, nordicFilters)).toBe(true);
+  expect(matchesGalleryFilters(ngaNocturne, nordicFilters)).toBe(true); // seascape!
+
+  // Composed museum + orientation + mood filter
+  const custom = {
+    ...DEFAULT_GALLERY_FILTERS,
+    museum: 'nga' as const,
+    orientation: 'landscape' as const,
+    mood: 'dark' as const,
+  };
+  expect(matchesGalleryFilters(ngaNocturne, custom)).toBe(true);
+  expect(matchesGalleryFilters(smkPortrait, custom)).toBe(false);
+
+  // Favorites exhibition
+  const favs = new Set(['smk:1']);
+  const favFilters = { ...DEFAULT_GALLERY_FILTERS, exhibition: 'favorites' as const };
+  expect(matchesGalleryFilters(smkPortrait, favFilters, favs)).toBe(true);
+  expect(matchesGalleryFilters(ngaNocturne, favFilters, favs)).toBe(false);
+
+  expect(summarizeGalleryFilters(DEFAULT_GALLERY_FILTERS)).toBe('Curated Galleries');
+  expect(summarizeGalleryFilters(nocturneFilters)).toBe('Evening Nocturnes');
+  expect(summarizeGalleryFilters(custom)).toBe('National Gallery · Dark OLED');
 });

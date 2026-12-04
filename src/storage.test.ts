@@ -33,6 +33,14 @@ test('sanitizePreferences migrates legacy frame modes, validates collection filt
   expect(clean).toEqual({
     frameMode: null,
     collectionFilter: null,
+    galleryFilters: {
+      exhibition: 'all',
+      museum: 'all',
+      subject: 'all',
+      orientation: 'all',
+      mood: 'all',
+      pace: '5m',
+    },
     panelLayout: 'deck',
     autoCaption: true,
     favoriteIds: ['a', 'b'],
@@ -45,6 +53,14 @@ test('sanitizePreferences migrates legacy frame modes, validates collection filt
     panelLayout: 'sidebar',
     autoCaption: false,
     collectionFilter: 'oil-paintings',
+    galleryFilters: {
+      exhibition: 'evening-nocturnes',
+      museum: 'nga',
+      subject: 'landscape',
+      orientation: 'landscape',
+      mood: 'dark',
+      pace: 'stay',
+    },
     favoriteIds: [],
     hiddenIds: [],
     seenIds: [],
@@ -53,6 +69,14 @@ test('sanitizePreferences migrates legacy frame modes, validates collection filt
   expect(migrated.panelLayout).toBe('sidebar');
   expect(migrated.autoCaption).toBe(false);
   expect(migrated.collectionFilter).toBe('oil-paintings');
+  expect(migrated.galleryFilters).toEqual({
+    exhibition: 'evening-nocturnes',
+    museum: 'nga',
+    subject: 'landscape',
+    orientation: 'landscape',
+    mood: 'dark',
+    pace: 'stay',
+  });
 });
 
 test('recordSeenId and toggleIdInList maintain clean uniqueness', () => {
