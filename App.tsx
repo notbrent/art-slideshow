@@ -45,6 +45,7 @@ import {
   artistKey,
   cycleValue,
   DEFAULT_COLLECTION_FILTER,
+  DEFAULT_GALLERY_FILTERS,
   EXHIBITION_LABELS,
   matchesCollectionFilter,
   MAX_ARTWORK_EXPOSURE_MS,
@@ -1146,6 +1147,10 @@ function ArtSlideshowApp() {
     );
   }, [applyGalleryFilters, galleryFilters]);
 
+  const resetAllFilters = useCallback(() => {
+    applyGalleryFilters({ ...DEFAULT_GALLERY_FILTERS }, 'Filters reset');
+  }, [applyGalleryFilters]);
+
   const cycleSessionDurationPref = useCallback(() => {
     if (!prefsRef.current) return;
     const next = cycleValue(SESSION_DURATIONS, sessionDuration);
@@ -1419,6 +1424,10 @@ function ArtSlideshowApp() {
             onCyclePace={() => {
               resetPlacardIdleTimer();
               cyclePaceFilter();
+            }}
+            onResetFilters={() => {
+              resetPlacardIdleTimer();
+              resetAllFilters();
             }}
             onCycleSessionDuration={() => {
               resetPlacardIdleTimer();

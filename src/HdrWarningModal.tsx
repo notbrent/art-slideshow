@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Modal, Pressable, StyleSheet, Text, TVFocusGuideView, View } from 'react-native';
 
 import type { TvDisplayModeInfo } from '../modules/tv-display-mode';
+import { useTvFocusSpring } from './tvFocus';
 
 /** Auto-blank to pure black + release keep-awake if nobody interacts with the HDR warning for 75s. */
 export const HDR_WARNING_IDLE_TIMEOUT_MS = 75 * 1000;
@@ -37,41 +38,44 @@ function TvAlertButton({
   onInteract,
 }: TvAlertButtonProps) {
   const [focused, setFocused] = useState(false);
+  const scale = useTvFocusSpring(focused, 1.045);
 
   useEffect(() => {
     if (!focusable) setFocused(false);
   }, [focusable]);
 
   return (
-    <Pressable
-      focusable={focusable}
-      hasTVPreferredFocus={preferredFocus}
-      tvParallaxProperties={{ enabled: false }}
-      onFocus={() => {
-        setFocused(true);
-        onInteract();
-      }}
-      onBlur={() => setFocused(false)}
-      onPress={() => {
-        onInteract();
-        onPress();
-      }}
-      style={[
-        styles.btn,
-        focused && (destructive ? styles.btnDestructiveFocused : styles.btnFocused),
-      ]}
-    >
-      <Text
+    <Animated.View style={{ width: '100%', transform: [{ scale }], zIndex: focused ? 3 : 1 }}>
+      <Pressable
+        focusable={focusable}
+        hasTVPreferredFocus={preferredFocus}
+        tvParallaxProperties={{ enabled: false }}
+        onFocus={() => {
+          setFocused(true);
+          onInteract();
+        }}
+        onBlur={() => setFocused(false)}
+        onPress={() => {
+          onInteract();
+          onPress();
+        }}
         style={[
-          styles.btnLabel,
-          destructive && styles.btnLabelDestructive,
-          focused && (destructive ? styles.btnLabelDestructiveFocused : styles.btnLabelFocused),
+          styles.btn,
+          focused && (destructive ? styles.btnDestructiveFocused : styles.btnFocused),
         ]}
-        numberOfLines={1}
       >
-        {label}
-      </Text>
-    </Pressable>
+        <Text
+          style={[
+            styles.btnLabel,
+            destructive && styles.btnLabelDestructive,
+            focused && (destructive ? styles.btnLabelDestructiveFocused : styles.btnLabelFocused),
+          ]}
+          numberOfLines={1}
+        >
+          {label}
+        </Text>
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -80,8 +84,8 @@ function TvAlertButton({
  *
  * Key OLED protections while active in HDR:
  * - Uses subdued luminance (no blinding 0.96 solid-white pills) and a continuous gentle drift.
- * - Automatically parks to pure black (releasing `keepAwake`) after 75s of inactivity so an
- *   unattended TV never burns the warning UI into the panel.
+ * - Native spring elevation on focus for authentic tvOS remote tactility.
+ * - Automatically parks to pure black (releasing `keepAwake`) after 75s of inactivity.
  * - Step 1 ignores Back/Menu until SDR is restored or the user explicitly confirms in Step 2.
  */
 export function HdrWarningModal({
@@ -178,7 +182,7 @@ export function HdrWarningModal({
               <View style={styles.iconWrap}>
                 <SymbolView
                   name="exclamationmark.triangle.fill"
-                  size={72}
+                  size={70}
                   type="palette"
                   colors={['#141416', '#C9A92C']}
                   resizeMode="scaleAspectFit"
@@ -222,7 +226,7 @@ export function HdrWarningModal({
 
               <Text style={styles.body}>
                 Paintings will display dimmed while HDR is active, and you can re-enable this alert
-                anytime in the Gallery menu.
+                anytime in Gallery → OLED Care.
               </Text>
 
               <TVFocusGuideView autoFocus style={styles.btnStack}>
@@ -275,38 +279,38 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   iconWrap: {
-    marginBottom: 28,
+    marginBottom: 26,
     opacity: 0.88,
   },
   title: {
     color: 'rgba(232, 232, 236, 0.86)',
-    fontSize: 54,
+    fontSize: 52,
     fontWeight: '700',
     letterSpacing: -0.6,
     textAlign: 'center',
-    marginBottom: 22,
+    marginBottom: 20,
   },
   body: {
-    maxWidth: 1100,
+    maxWidth: 1080,
     color: 'rgba(216, 218, 224, 0.68)',
-    fontSize: 31,
+    fontSize: 30,
     fontWeight: '400',
-    lineHeight: 45,
+    lineHeight: 44,
     textAlign: 'center',
-    marginBottom: 54,
+    marginBottom: 52,
   },
   bodyBold: {
     color: 'rgba(236, 238, 244, 0.86)',
     fontWeight: '600',
   },
   btnStack: {
-    width: 640,
-    gap: 20,
+    width: 580,
+    gap: 18,
   },
   btn: {
     width: '100%',
-    height: 86,
-    borderRadius: 24,
+    height: 82,
+    borderRadius: 22,
     borderCurve: 'continuous',
     backgroundColor: 'rgba(255, 255, 255, 0.08)',
     borderWidth: 1.5,
@@ -315,22 +319,19 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 32,
   },
-  /** Subdued OLED-safe focus highlight (avoids burning a 0.96 solid-white rectangle in HDR mode). */
   btnFocused: {
     backgroundColor: 'rgba(205, 210, 220, 0.30)',
     borderColor: 'rgba(232, 236, 245, 0.68)',
-    transform: [{ scale: 1.04 }],
     boxShadow: '0px 18px 44px rgba(0, 0, 0, 0.56)',
   },
   btnDestructiveFocused: {
     backgroundColor: 'rgba(215, 58, 52, 0.30)',
     borderColor: 'rgba(255, 110, 102, 0.72)',
-    transform: [{ scale: 1.04 }],
     boxShadow: '0px 18px 44px rgba(0, 0, 0, 0.56)',
   },
   btnLabel: {
     color: 'rgba(232, 234, 240, 0.80)',
-    fontSize: 30,
+    fontSize: 29,
     fontWeight: '600',
     letterSpacing: -0.2,
   },
@@ -344,10 +345,11 @@ const styles = StyleSheet.create({
     color: 'rgba(255, 152, 146, 0.96)',
   },
   caption: {
-    marginTop: 44,
+    marginTop: 42,
     color: 'rgba(216, 218, 224, 0.44)',
-    fontSize: 23,
+    fontSize: 22,
     fontWeight: '400',
+    fontVariant: ['tabular-nums'],
     textAlign: 'center',
   },
 });

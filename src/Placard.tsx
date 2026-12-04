@@ -24,6 +24,7 @@ import { ExhibitionsOverlay } from './ExhibitionsOverlay';
 import { fetchMuseumCuratorNote, type MuseumCuratorNote } from './museumNotes';
 import type { PanelLayout } from './preferences';
 import { generateQrMatrix } from './qr';
+import { TV_SAFE_HORIZONTAL, TV_SAFE_VERTICAL, useTvFocusSpring } from './tvFocus';
 
 export type PlacardMode = 'hidden' | 'caption' | 'full' | 'exhibitions';
 
@@ -31,7 +32,7 @@ const LIQUID_GLASS_SUPPORTED = isLiquidGlassAvailable();
 
 const DECK_WIDTH = 1140;
 const CAPTION_WIDTH = 980;
-const SIDEBAR_WIDTH = 448;
+const SIDEBAR_WIDTH = 456;
 
 const SERIF_FONT = 'Georgia';
 
@@ -113,7 +114,7 @@ function QrCodeView({ url, size = 132 }: { url: string; size?: number }) {
         height: actual,
         backgroundColor: '#e6e2da',
         padding: cell * quiet,
-        borderRadius: 10,
+        borderRadius: 12,
       }}
     >
       {matrix.map((row, rIdx) => (
@@ -145,12 +146,9 @@ type PlacardProps = {
   isFavorite: boolean;
   isHeld: boolean;
   lookCloser: boolean;
-  /** Number of works by the displayed artist in the catalogue (enables "More by This Artist"). */
   artistWorkCount: number;
-  /** Subtle per-slide X/Y offsets (in pt) for the auto-caption (rendered inside the pixel-shift orbit). */
   jitterX: number;
   jitterY: number;
-  /** Parent pixel-shift Animated values so the auto-caption moves WITH the OLED orbit. */
   orbitX: Animated.Value;
   orbitY: Animated.Value;
   toastMessage?: string | null;
@@ -177,6 +175,7 @@ type PlacardProps = {
   onCycleOrientation: () => void;
   onCycleMood: () => void;
   onCyclePace: () => void;
+  onResetFilters: () => void;
   onCycleSessionDuration: () => void;
   onCycleGalleryHours: () => void;
   onToggleHdrWarning: () => void;
@@ -206,6 +205,7 @@ function CircleActionButton({
   onFocus,
 }: CircleActionButtonProps) {
   const [focused, setFocused] = useState(false);
+  const scale = useTvFocusSpring(focused, 1.11);
 
   useEffect(() => {
     if (!focusable) setFocused(false);
@@ -218,23 +218,25 @@ function CircleActionButton({
       : 'rgba(248, 244, 236, 0.92)';
 
   return (
-    <Pressable
-      focusable={focusable}
-      tvParallaxProperties={{ enabled: false }}
-      onFocus={() => {
-        setFocused(true);
-        onFocus();
-      }}
-      onBlur={() => setFocused(false)}
-      onPress={onPress}
-      style={[
-        styles.circleBtn,
-        active && styles.circleBtnActive,
-        focused && styles.circleBtnFocused,
-      ]}
-    >
-      <TvIcon name={icon} size={21} color={iconColor} weight="regular" />
-    </Pressable>
+    <Animated.View style={{ transform: [{ scale }], zIndex: focused ? 4 : 1 }}>
+      <Pressable
+        focusable={focusable}
+        tvParallaxProperties={{ enabled: false }}
+        onFocus={() => {
+          setFocused(true);
+          onFocus();
+        }}
+        onBlur={() => setFocused(false)}
+        onPress={onPress}
+        style={[
+          styles.circleBtn,
+          active && styles.circleBtnActive,
+          focused && styles.circleBtnFocused,
+        ]}
+      >
+        <TvIcon name={icon} size={22} color={iconColor} weight="medium" />
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -260,6 +262,7 @@ function DeckSegment({
   onFocus,
 }: DeckSegmentProps) {
   const [focused, setFocused] = useState(false);
+  const scale = useTvFocusSpring(focused, 1.03);
 
   useEffect(() => {
     if (!focusable) setFocused(false);
@@ -268,36 +271,38 @@ function DeckSegment({
   const iconColor = focused ? '#141312' : 'rgba(246, 242, 234, 0.88)';
 
   return (
-    <Pressable
-      focusable={focusable}
-      hasTVPreferredFocus={preferredFocus}
-      tvParallaxProperties={{ enabled: false }}
-      onFocus={() => {
-        setFocused(true);
-        onFocus();
-      }}
-      onBlur={() => setFocused(false)}
-      onPress={onPress}
-      style={[styles.deckSegment, { width }, focused && styles.deckSegmentFocused]}
-    >
-      <View style={styles.deckSegLeft}>
-        <TvIcon name={icon} size={20} color={iconColor} weight="regular" />
-        <Text
-          style={[styles.deckSegValue, focused && styles.deckSegValueFocused]}
-          numberOfLines={1}
-        >
-          {primary}
-        </Text>
-      </View>
-      {secondary ? (
-        <Text
-          style={[styles.deckSegLabel, focused && styles.deckSegLabelFocused]}
-          numberOfLines={1}
-        >
-          {secondary}
-        </Text>
-      ) : null}
-    </Pressable>
+    <Animated.View style={{ transform: [{ scale }], zIndex: focused ? 4 : 1 }}>
+      <Pressable
+        focusable={focusable}
+        hasTVPreferredFocus={preferredFocus}
+        tvParallaxProperties={{ enabled: false }}
+        onFocus={() => {
+          setFocused(true);
+          onFocus();
+        }}
+        onBlur={() => setFocused(false)}
+        onPress={onPress}
+        style={[styles.deckSegment, { width }, focused && styles.deckSegmentFocused]}
+      >
+        <View style={styles.deckSegLeft}>
+          <TvIcon name={icon} size={20} color={iconColor} weight="medium" />
+          <Text
+            style={[styles.deckSegValue, focused && styles.deckSegValueFocused]}
+            numberOfLines={1}
+          >
+            {primary}
+          </Text>
+        </View>
+        {secondary ? (
+          <Text
+            style={[styles.deckSegLabel, focused && styles.deckSegLabelFocused]}
+            numberOfLines={1}
+          >
+            {secondary}
+          </Text>
+        ) : null}
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -321,6 +326,7 @@ function SidebarRow({
   onFocus,
 }: SidebarRowProps) {
   const [focused, setFocused] = useState(false);
+  const scale = useTvFocusSpring(focused, 1.03);
 
   useEffect(() => {
     if (!focusable) setFocused(false);
@@ -329,31 +335,33 @@ function SidebarRow({
   const iconColor = focused ? '#141312' : 'rgba(246, 242, 234, 0.86)';
 
   return (
-    <Pressable
-      focusable={focusable}
-      hasTVPreferredFocus={preferredFocus}
-      tvParallaxProperties={{ enabled: false }}
-      onFocus={() => {
-        setFocused(true);
-        onFocus();
-      }}
-      onBlur={() => setFocused(false)}
-      onPress={onPress}
-      style={[styles.sidebarRow, focused && styles.sidebarRowFocused]}
-    >
-      <View style={styles.sidebarRowLeft}>
-        <TvIcon name={icon} size={20} color={iconColor} weight="regular" />
-        <Text style={[styles.sidebarRowLabel, focused && styles.sidebarRowLabelFocused]}>
-          {label}
-        </Text>
-      </View>
-      <Text
-        style={[styles.sidebarRowValue, focused && styles.sidebarRowValueFocused]}
-        numberOfLines={1}
+    <Animated.View style={{ transform: [{ scale }], zIndex: focused ? 4 : 1 }}>
+      <Pressable
+        focusable={focusable}
+        hasTVPreferredFocus={preferredFocus}
+        tvParallaxProperties={{ enabled: false }}
+        onFocus={() => {
+          setFocused(true);
+          onFocus();
+        }}
+        onBlur={() => setFocused(false)}
+        onPress={onPress}
+        style={[styles.sidebarRow, focused && styles.sidebarRowFocused]}
       >
-        {value}
-      </Text>
-    </Pressable>
+        <View style={styles.sidebarRowLeft}>
+          <TvIcon name={icon} size={20} color={iconColor} weight="medium" />
+          <Text style={[styles.sidebarRowLabel, focused && styles.sidebarRowLabelFocused]}>
+            {label}
+          </Text>
+        </View>
+        <Text
+          style={[styles.sidebarRowValue, focused && styles.sidebarRowValueFocused]}
+          numberOfLines={1}
+        >
+          {value}
+        </Text>
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -368,6 +376,7 @@ type SidebarActionProps = {
 
 function SidebarAction({ icon, label, active, focusable, onPress, onFocus }: SidebarActionProps) {
   const [focused, setFocused] = useState(false);
+  const scale = useTvFocusSpring(focused, 1.05);
 
   useEffect(() => {
     if (!focusable) setFocused(false);
@@ -380,33 +389,81 @@ function SidebarAction({ icon, label, active, focusable, onPress, onFocus }: Sid
       : 'rgba(248, 244, 236, 0.90)';
 
   return (
-    <Pressable
-      focusable={focusable}
-      tvParallaxProperties={{ enabled: false }}
-      onFocus={() => {
-        setFocused(true);
-        onFocus();
-      }}
-      onBlur={() => setFocused(false)}
-      onPress={onPress}
-      style={[
-        styles.sidebarAction,
-        active && styles.sidebarActionActive,
-        focused && styles.sidebarActionFocused,
-      ]}
-    >
-      <TvIcon name={icon} size={21} color={iconColor} weight="regular" />
-      <Text
+    <Animated.View style={{ flex: 1, transform: [{ scale }], zIndex: focused ? 4 : 1 }}>
+      <Pressable
+        focusable={focusable}
+        tvParallaxProperties={{ enabled: false }}
+        onFocus={() => {
+          setFocused(true);
+          onFocus();
+        }}
+        onBlur={() => setFocused(false)}
+        onPress={onPress}
         style={[
-          styles.sidebarActionLabel,
-          active && styles.sidebarActionLabelActive,
-          focused && styles.sidebarActionLabelFocused,
+          styles.sidebarAction,
+          active && styles.sidebarActionActive,
+          focused && styles.sidebarActionFocused,
         ]}
-        numberOfLines={1}
       >
-        {label}
-      </Text>
-    </Pressable>
+        <TvIcon name={icon} size={22} color={iconColor} weight="medium" />
+        <Text
+          style={[
+            styles.sidebarActionLabel,
+            active && styles.sidebarActionLabelActive,
+            focused && styles.sidebarActionLabelFocused,
+          ]}
+          numberOfLines={1}
+        >
+          {label}
+        </Text>
+      </Pressable>
+    </Animated.View>
+  );
+}
+
+function DrawerActionPill({
+  icon,
+  label,
+  active,
+  focusable,
+  onPress,
+  onFocus,
+}: {
+  icon: SFSymbol;
+  label: string;
+  active?: boolean;
+  focusable: boolean;
+  onPress: () => void;
+  onFocus: () => void;
+}) {
+  const [focused, setFocused] = useState(false);
+  const scale = useTvFocusSpring(focused, 1.04);
+
+  useEffect(() => {
+    if (!focusable) setFocused(false);
+  }, [focusable]);
+
+  const fg = focused ? '#141312' : active ? '#f6ddb0' : '#faf7f1';
+
+  return (
+    <Animated.View style={{ alignSelf: 'flex-start', transform: [{ scale }] }}>
+      <Pressable
+        focusable={focusable}
+        tvParallaxProperties={{ enabled: false }}
+        onFocus={() => {
+          setFocused(true);
+          onFocus();
+        }}
+        onBlur={() => setFocused(false)}
+        onPress={onPress}
+        style={[styles.drawerPill, active && styles.drawerPillActive, focused && styles.drawerPillFocused]}
+      >
+        <TvIcon name={icon} size={17} color={fg} weight="medium" />
+        <Text style={[styles.drawerPillText, { color: fg }]} numberOfLines={1}>
+          {label}
+        </Text>
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -450,6 +507,7 @@ export function MuseumPlacard({
   onCycleOrientation,
   onCycleMood,
   onCyclePace,
+  onResetFilters,
   onCycleSessionDuration,
   onCycleGalleryHours,
   onToggleHdrWarning,
@@ -525,8 +583,8 @@ export function MuseumPlacard({
     .join('  ·  ');
   const accessibilityLabel = [entry.title, ...subtitleParts, museumName].join('. ');
 
-  const deckWidth = Math.min(DECK_WIDTH, Math.max(820, screenWidth - 140));
-  const captionWidth = Math.min(CAPTION_WIDTH, Math.max(680, screenWidth - 160));
+  const deckWidth = Math.min(DECK_WIDTH, Math.max(820, screenWidth - TV_SAFE_HORIZONTAL * 2));
+  const captionWidth = Math.min(CAPTION_WIDTH, Math.max(680, screenWidth - TV_SAFE_HORIZONTAL * 2));
   const deckScale = deckWidth / DECK_WIDTH;
   const segFrameWidth = Math.floor(410 * deckScale);
   const segCollectionWidth = Math.floor(410 * deckScale);
@@ -622,6 +680,7 @@ export function MuseumPlacard({
               onCycleOrientation={onCycleOrientation}
               onCycleMood={onCycleMood}
               onCyclePace={onCyclePace}
+              onResetFilters={onResetFilters}
               onCycleSessionDuration={onCycleSessionDuration}
               onCycleGalleryHours={onCycleGalleryHours}
               onToggleHdrWarning={onToggleHdrWarning}
@@ -629,27 +688,52 @@ export function MuseumPlacard({
             />
           ) : panelLayout === 'deck' ? (
             <View key="panel-deck" style={[styles.deckStack, { width: deckWidth }]}>
-              {/* On-demand Curator's Note & Scannable QR ("Send to Phone") drawer */}
+              {/* On-demand Curator's Note & Send to Phone QR drawer (plus More by Artist pill) */}
               {showCuratorNote && (
-                <GlassSurface tintColor="rgba(16, 16, 20, 0.34)" style={styles.noteCard}>
-                  <View style={styles.noteTextCol}>
-                    <Text style={styles.noteEyebrow}>CURATOR'S NOTE · SEND TO PHONE</Text>
-                    <Text style={styles.noteBody} numberOfLines={4}>
-                      {curatorNote?.summary ?? 'Loading museum curator note…'}
-                    </Text>
-                    {(curatorNote?.dimensions || curatorNote?.provenance) && (
-                      <Text style={styles.noteSub} numberOfLines={2}>
-                        {[curatorNote.dimensions, curatorNote.provenance].filter(Boolean).join(' · ')}
+                <TVFocusGuideView autoFocus style={styles.deckRowGuide}>
+                  <GlassSurface tintColor="rgba(16, 16, 20, 0.34)" style={styles.noteCard}>
+                    <View style={styles.noteTextCol}>
+                      <Text style={styles.noteEyebrow}>CURATOR'S NOTE · SEND TO PHONE</Text>
+                      <Text style={styles.noteBody} numberOfLines={3}>
+                        {curatorNote?.summary ?? 'Loading museum curator note…'}
                       </Text>
-                    )}
-                    <Text style={styles.noteScanHint}>
-                      Scan QR with iPhone Camera to open official museum record
-                    </Text>
-                  </View>
-                  {curatorNote?.webUrl && <QrCodeView url={curatorNote.webUrl} size={132} />}
-                </GlassSurface>
+                      {(curatorNote?.dimensions || curatorNote?.provenance) && (
+                        <Text style={styles.noteSub} numberOfLines={1}>
+                          {[curatorNote.dimensions, curatorNote.provenance].filter(Boolean).join(' · ')}
+                        </Text>
+                      )}
+                      <View style={styles.noteFooterRow}>
+                        {canFilterByArtist && (
+                          <DrawerActionPill
+                            icon="person.crop.rectangle"
+                            label={
+                              galleryFilters.artist
+                                ? `Clear Artist Filter (${galleryFilters.artist})`
+                                : `More by ${primaryArtistName} (${artistWorkCount})`
+                            }
+                            active={Boolean(galleryFilters.artist)}
+                            focusable={isFull && showCuratorNote}
+                            onPress={onMoreByArtist}
+                            onFocus={() =>
+                              handleFocus(
+                                galleryFilters.artist
+                                  ? 'Return to all artists'
+                                  : `Show ${artistWorkCount} works by ${primaryArtistName}`
+                              )
+                            }
+                          />
+                        )}
+                        <Text style={styles.noteScanHint}>
+                          Scan QR with iPhone Camera to open official museum record
+                        </Text>
+                      </View>
+                    </View>
+                    {curatorNote?.webUrl && <QrCodeView url={curatorNote.webUrl} size={132} />}
+                  </GlassSurface>
+                </TVFocusGuideView>
               )}
 
+              {/* Upper Liquid Glass Artwork Card + Spacious 6-Action Row (56×56pt tvOS targets) */}
               <TVFocusGuideView autoFocus style={styles.deckRowGuide}>
                 <GlassSurface
                   tintColor="rgba(18, 18, 22, 0.18)"
@@ -704,27 +788,12 @@ export function MuseumPlacard({
                         handleFocus(
                           isHeld
                             ? 'Resume automatic rotation'
-                            : 'Study artwork (up to 5-min OLED safety limit)'
+                            : 'Study artwork (5-min max OLED safety cap)'
                         )
                       }
                     />
-                    {canFilterByArtist && (
-                      <CircleActionButton
-                        icon="person.crop.rectangle"
-                        active={Boolean(galleryFilters.artist)}
-                        focusable={isFull}
-                        onPress={onMoreByArtist}
-                        onFocus={() =>
-                          handleFocus(
-                            galleryFilters.artist
-                              ? `Showing works by ${galleryFilters.artist} (Select to return to All)`
-                              : `More by ${primaryArtistName} (${artistWorkCount} works)`
-                          )
-                        }
-                      />
-                    )}
                     <CircleActionButton
-                      icon="qrcode"
+                      icon="info.circle"
                       active={showCuratorNote}
                       focusable={isFull}
                       onPress={() => {
@@ -732,7 +801,11 @@ export function MuseumPlacard({
                         onInteraction();
                       }}
                       onFocus={() =>
-                        handleFocus('Curator note & QR code to open museum page on your phone')
+                        handleFocus(
+                          canFilterByArtist
+                            ? `Curator's Note, QR link & More by ${primaryArtistName}`
+                            : 'Curator note & QR code to open museum page on iPhone'
+                        )
                       }
                     />
                     <CircleActionButton
@@ -751,6 +824,7 @@ export function MuseumPlacard({
                 </GlassSurface>
               </TVFocusGuideView>
 
+              {/* Lower Floating Liquid Glass Capsule Settings Dock */}
               <TVFocusGuideView autoFocus style={styles.deckRowGuide}>
                 <GlassSurface
                   tintColor="rgba(18, 18, 22, 0.22)"
@@ -771,12 +845,12 @@ export function MuseumPlacard({
                   <DeckSegment
                     icon="square.stack"
                     primary={collectionLabel}
-                    secondary="Exhibitions"
+                    secondary="Gallery"
                     width={segCollectionWidth}
                     focusable={isFull}
                     onPress={onOpenExhibitions}
                     onFocus={() =>
-                      handleFocus('Browse Exhibitions, Authored Shows, Gallery Hours, Stop Timer & Filters')
+                      handleFocus('Open Exhibitions, Filters & OLED Care settings')
                     }
                   />
                   <DeckSegment
@@ -852,11 +926,11 @@ export function MuseumPlacard({
                   />
                   <SidebarRow
                     icon="square.stack"
-                    label="Exhibitions"
+                    label="Gallery"
                     value={collectionLabel}
                     focusable={isFull}
                     onPress={onOpenExhibitions}
-                    onFocus={() => handleFocus('Browse Exhibitions, Shows & OLED settings')}
+                    onFocus={() => handleFocus('Open Exhibitions, Filters & OLED Care')}
                   />
                   <SidebarRow
                     icon="magnifyingglass"
@@ -867,8 +941,8 @@ export function MuseumPlacard({
                     onFocus={() => handleFocus('Toggle 4K brushwork detail tour')}
                   />
                   <SidebarRow
-                    icon="qrcode"
-                    label="Museum Note & QR"
+                    icon="info.circle"
+                    label="Note & QR"
                     value={showCuratorNote ? 'Hide' : 'Show'}
                     focusable={isFull}
                     onPress={() => {
@@ -932,29 +1006,55 @@ export function MuseumPlacard({
   );
 }
 
+function toastIconFor(message: string): SFSymbol | null {
+  const m = message.toLowerCase();
+  if (m.includes('favorite') || m.includes('saved')) return 'heart.fill';
+  if (m.includes('frame:')) return 'aspectratio';
+  if (m.includes('look closer')) return 'magnifyingglass';
+  if (m.includes('study')) return 'pause.fill';
+  if (m.includes('resumed')) return 'play.fill';
+  if (m.includes('evening') || m.includes('night') || m.includes('dark')) return 'moon.stars.fill';
+  if (m.includes('sdr') || m.includes('hdr')) return 'sparkles.tv';
+  if (m.includes('timer') || m.includes('pace')) return 'timer';
+  if (m.includes('hidden')) return 'eye.slash';
+  return null;
+}
+
 type ToastProps = {
   message: string | null;
 };
 
-/** Brief understated Liquid Glass status pill for remote gestures. */
+/** Native Apple TV HUD-style Liquid Glass status pill with slide-in spring and contextual SF Symbol. */
 export function StatusPill({ message }: ToastProps) {
   const opacity = useRef(new Animated.Value(0)).current;
+  const translateY = useRef(new Animated.Value(-10)).current;
   const lastMessage = useRef<string>('');
   if (message) lastMessage.current = message;
 
   useEffect(() => {
-    Animated.timing(opacity, {
-      toValue: message ? 1 : 0,
-      duration: message ? 180 : 420,
-      useNativeDriver: true,
-    }).start();
-  }, [message, opacity]);
+    if (message) {
+      Animated.parallel([
+        Animated.timing(opacity, { toValue: 1, duration: 180, useNativeDriver: true }),
+        Animated.spring(translateY, { toValue: 0, tension: 240, friction: 22, useNativeDriver: true }),
+      ]).start();
+    } else {
+      Animated.parallel([
+        Animated.timing(opacity, { toValue: 0, duration: 380, useNativeDriver: true }),
+        Animated.timing(translateY, { toValue: -8, duration: 380, useNativeDriver: true }),
+      ]).start();
+    }
+  }, [message, opacity, translateY]);
 
   if (!lastMessage.current) return null;
+  const icon = toastIconFor(lastMessage.current);
 
   return (
-    <Animated.View pointerEvents="none" style={[styles.toastWrap, { opacity }]}>
-      <GlassSurface tintColor="rgba(16, 15, 14, 0.42)" style={styles.toastPill}>
+    <Animated.View
+      pointerEvents="none"
+      style={[styles.toastWrap, { opacity, transform: [{ translateY }] }]}
+    >
+      <GlassSurface tintColor="rgba(16, 15, 14, 0.44)" style={styles.toastPill}>
+        {icon && <TvIcon name={icon} size={18} color="#f1d096" weight="medium" />}
         <Text style={styles.toastText}>{lastMessage.current}</Text>
       </GlassSurface>
     </Animated.View>
@@ -972,7 +1072,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     right: 0,
-    bottom: 58,
+    bottom: TV_SAFE_VERTICAL,
     alignItems: 'center',
     zIndex: 10,
   },
@@ -981,7 +1081,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 24,
-    borderRadius: 22,
+    borderRadius: 24,
     borderCurve: 'continuous',
     paddingHorizontal: 30,
     paddingVertical: 18,
@@ -1024,7 +1124,7 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   eyebrow: {
-    color: 'rgba(240, 234, 222, 0.64)',
+    color: 'rgba(240, 234, 222, 0.62)',
     fontSize: 13,
     fontWeight: '600',
     letterSpacing: 1.9,
@@ -1041,9 +1141,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 24,
-    borderRadius: 24,
+    borderRadius: 26,
     borderCurve: 'continuous',
-    paddingHorizontal: 26,
+    paddingHorizontal: 28,
     paddingVertical: 20,
     marginBottom: 12,
   },
@@ -1052,7 +1152,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   noteEyebrow: {
-    color: 'rgba(241, 208, 150, 0.84)',
+    color: 'rgba(241, 208, 150, 0.86)',
     fontSize: 13,
     fontWeight: '700',
     letterSpacing: 1.6,
@@ -1064,14 +1164,43 @@ const styles = StyleSheet.create({
     lineHeight: 25,
   },
   noteSub: {
-    color: 'rgba(226, 220, 210, 0.62)',
+    color: 'rgba(226, 220, 210, 0.60)',
     fontSize: 14,
     marginTop: 6,
+  },
+  noteFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+    marginTop: 12,
   },
   noteScanHint: {
     color: 'rgba(226, 220, 210, 0.48)',
     fontSize: 14,
-    marginTop: 8,
+    flexShrink: 1,
+  },
+  drawerPill: {
+    height: 40,
+    borderRadius: 20,
+    paddingHorizontal: 16,
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  drawerPillActive: {
+    backgroundColor: 'rgba(241, 208, 150, 0.22)',
+    borderColor: 'rgba(241, 208, 150, 0.56)',
+  },
+  drawerPillFocused: {
+    backgroundColor: 'rgba(255, 255, 255, 0.95)',
+    borderColor: '#ffffff',
+  },
+  drawerPillText: {
+    fontSize: 15,
+    fontWeight: '600',
   },
   exhibitionsBackdrop: {
     flex: 1,
@@ -1082,7 +1211,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
     justifyContent: 'flex-end',
     alignItems: 'center',
-    paddingBottom: 42,
+    paddingBottom: TV_SAFE_VERTICAL,
   },
   deckStack: {
     alignItems: 'stretch',
@@ -1094,11 +1223,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 20,
+    gap: 24,
     borderRadius: 28,
     borderCurve: 'continuous',
-    paddingHorizontal: 28,
-    paddingVertical: 18,
+    paddingHorizontal: 30,
+    paddingVertical: 20,
   },
   deckInfoTextCol: {
     flex: 1,
@@ -1107,42 +1236,43 @@ const styles = StyleSheet.create({
   deckTitle: {
     fontFamily: SERIF_FONT,
     color: '#fcfaf5',
-    fontSize: 31,
+    fontSize: 32,
     fontWeight: '400',
-    lineHeight: 37,
+    lineHeight: 38,
     marginBottom: 4,
   },
   deckMeta: {
     color: 'rgba(244, 240, 232, 0.82)',
-    fontSize: 17,
-    lineHeight: 23,
+    fontSize: 18,
+    lineHeight: 24,
   },
   deckActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 12,
   },
   circleBtn: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
     backgroundColor: 'rgba(255, 255, 255, 0.10)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.10)',
+    borderColor: 'rgba(255, 255, 255, 0.12)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   circleBtnActive: {
     backgroundColor: 'rgba(241, 208, 150, 0.22)',
-    borderColor: 'rgba(241, 208, 150, 0.48)',
+    borderColor: 'rgba(241, 208, 150, 0.50)',
   },
   circleBtnFocused: {
-    backgroundColor: 'rgba(255, 255, 255, 0.94)',
+    backgroundColor: 'rgba(255, 255, 255, 0.96)',
     borderColor: '#ffffff',
+    boxShadow: '0px 14px 32px rgba(0, 0, 0, 0.52)',
   },
   deckCapsule: {
-    marginTop: 10,
-    borderRadius: 32,
+    marginTop: 12,
+    borderRadius: 34,
     borderCurve: 'continuous',
     padding: 6,
     flexDirection: 'row',
@@ -1151,9 +1281,9 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   deckSegment: {
-    height: 52,
-    borderRadius: 26,
-    paddingHorizontal: 20,
+    height: 54,
+    borderRadius: 27,
+    paddingHorizontal: 22,
     backgroundColor: 'rgba(255, 255, 255, 0.04)',
     flexDirection: 'row',
     alignItems: 'center',
@@ -1161,7 +1291,8 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   deckSegmentFocused: {
-    backgroundColor: 'rgba(255, 255, 255, 0.94)',
+    backgroundColor: 'rgba(255, 255, 255, 0.96)',
+    boxShadow: '0px 12px 28px rgba(0, 0, 0, 0.48)',
   },
   deckSegLeft: {
     flexDirection: 'row',
@@ -1172,8 +1303,9 @@ const styles = StyleSheet.create({
   },
   deckSegValue: {
     color: '#faf7f1',
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: '600',
+    letterSpacing: -0.2,
     flexShrink: 1,
   },
   deckSegValueFocused: {
@@ -1181,42 +1313,42 @@ const styles = StyleSheet.create({
   },
   deckSegLabel: {
     color: 'rgba(238, 232, 222, 0.54)',
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '500',
   },
   deckSegLabelFocused: {
     color: 'rgba(20, 19, 18, 0.56)',
   },
   deckFootRow: {
-    marginTop: 10,
-    paddingHorizontal: 20,
+    marginTop: 12,
+    paddingHorizontal: 22,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
   deckFootHint: {
-    color: 'rgba(240, 234, 224, 0.64)',
-    fontSize: 14,
+    color: 'rgba(240, 234, 224, 0.62)',
+    fontSize: 15,
   },
   deckFootClose: {
-    color: 'rgba(240, 234, 224, 0.46)',
-    fontSize: 14,
+    color: 'rgba(240, 234, 224, 0.44)',
+    fontSize: 15,
   },
   sidebarBackdrop: {
     flex: 1,
     backgroundColor: 'transparent',
     justifyContent: 'center',
     alignItems: 'flex-start',
-    paddingLeft: 48,
-    paddingVertical: 44,
+    paddingLeft: 76,
+    paddingVertical: TV_SAFE_VERTICAL,
   },
   sidebarCard: {
     width: SIDEBAR_WIDTH,
     borderRadius: 32,
     borderCurve: 'continuous',
-    paddingHorizontal: 26,
-    paddingTop: 26,
-    paddingBottom: 22,
+    paddingHorizontal: 28,
+    paddingTop: 28,
+    paddingBottom: 24,
   },
   sidebarTop: {},
   sidebarTitle: {
@@ -1245,8 +1377,8 @@ const styles = StyleSheet.create({
   },
   sidebarNoteBox: {
     marginTop: 12,
-    padding: 12,
-    borderRadius: 14,
+    padding: 14,
+    borderRadius: 16,
     backgroundColor: 'rgba(255, 255, 255, 0.06)',
     gap: 10,
   },
@@ -1263,10 +1395,10 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   sidebarRow: {
-    height: 52,
-    borderRadius: 14,
+    height: 54,
+    borderRadius: 15,
     borderCurve: 'continuous',
-    paddingHorizontal: 16,
+    paddingHorizontal: 18,
     backgroundColor: 'rgba(255, 255, 255, 0.06)',
     flexDirection: 'row',
     alignItems: 'center',
@@ -1274,7 +1406,8 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   sidebarRowFocused: {
-    backgroundColor: 'rgba(255, 255, 255, 0.94)',
+    backgroundColor: 'rgba(255, 255, 255, 0.96)',
+    boxShadow: '0px 12px 26px rgba(0, 0, 0, 0.46)',
   },
   sidebarRowLeft: {
     flexDirection: 'row',
@@ -1283,7 +1416,7 @@ const styles = StyleSheet.create({
   },
   sidebarRowLabel: {
     color: '#faf7f1',
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '500',
   },
   sidebarRowLabelFocused: {
@@ -1292,7 +1425,7 @@ const styles = StyleSheet.create({
   },
   sidebarRowValue: {
     color: 'rgba(238, 232, 222, 0.72)',
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '500',
     flexShrink: 1,
     textAlign: 'right',
@@ -1302,8 +1435,8 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   sidebarBottom: {
-    marginTop: 18,
-    paddingTop: 14,
+    marginTop: 20,
+    paddingTop: 16,
     borderTopWidth: 1,
     borderTopColor: 'rgba(255, 255, 255, 0.12)',
   },
@@ -1312,20 +1445,20 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   sidebarAction: {
-    flex: 1,
-    height: 64,
-    borderRadius: 14,
+    height: 68,
+    borderRadius: 16,
     borderCurve: 'continuous',
     backgroundColor: 'rgba(255, 255, 255, 0.06)',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
+    gap: 5,
   },
   sidebarActionActive: {
     backgroundColor: 'rgba(241, 208, 150, 0.20)',
   },
   sidebarActionFocused: {
-    backgroundColor: 'rgba(255, 255, 255, 0.94)',
+    backgroundColor: 'rgba(255, 255, 255, 0.96)',
+    boxShadow: '0px 12px 26px rgba(0, 0, 0, 0.46)',
   },
   sidebarActionLabel: {
     color: 'rgba(240, 235, 226, 0.80)',
@@ -1340,14 +1473,14 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   sidebarCloseHint: {
-    marginTop: 12,
+    marginTop: 14,
     textAlign: 'center',
     color: 'rgba(238, 232, 222, 0.44)',
     fontSize: 14,
   },
   toastWrap: {
     position: 'absolute',
-    top: 46,
+    top: TV_SAFE_VERTICAL,
     left: 0,
     right: 0,
     alignItems: 'center',
@@ -1356,13 +1489,17 @@ const styles = StyleSheet.create({
   toastPill: {
     borderRadius: 999,
     borderCurve: 'continuous',
-    paddingHorizontal: 28,
-    paddingVertical: 13,
+    paddingHorizontal: 26,
+    paddingVertical: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
   },
   toastText: {
     color: '#f6f2ea',
     fontSize: 19,
     fontWeight: '500',
-    letterSpacing: 0.3,
+    letterSpacing: 0.1,
+    fontVariant: ['tabular-nums'],
   },
 });

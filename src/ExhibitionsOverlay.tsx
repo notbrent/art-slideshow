@@ -1,6 +1,8 @@
 import { Image } from 'expo-image';
+import { SymbolView, type SFSymbol } from 'expo-symbols';
 import { useEffect, useState, type ReactNode } from 'react';
 import {
+  Animated,
   Pressable,
   StyleSheet,
   Text,
@@ -28,11 +30,14 @@ import {
   type ExhibitionId,
   type GalleryFilters,
 } from './curation';
+import { TV_SAFE_HORIZONTAL, TV_SAFE_VERTICAL, useTvFocusSpring } from './tvFocus';
 
 const THUMB_MONET = require('../assets/starter/monet-antibes.jpg');
 const THUMB_VANGOGH = require('../assets/starter/vangogh-plane-trees.jpg');
 const THUMB_HIROSHIGE = require('../assets/starter/hiroshige-yahagi.jpg');
 const THUMB_PISSARRO = require('../assets/starter/pissarro-fishmarket.jpg');
+
+type OverlayTab = 'exhibitions' | 'filters' | 'oled';
 
 type GlassSurfaceComponent = (props: {
   style?: StyleProp<ViewStyle>;
@@ -73,20 +78,89 @@ type ExhibitionsOverlayProps = {
   onCycleOrientation: () => void;
   onCycleMood: () => void;
   onCyclePace: () => void;
+  onResetFilters: () => void;
   onCycleSessionDuration: () => void;
   onCycleGalleryHours: () => void;
   onToggleHdrWarning: () => void;
   onInteraction: () => void;
 };
 
-type ExhibitionCardProps = {
-  spec: ExhibitionCardSpec;
-  active: boolean;
+function TabIcon({ name, color, size = 18 }: { name: SFSymbol; color: string; size?: number }) {
+  return (
+    <SymbolView
+      name={name}
+      size={size}
+      weight="medium"
+      scale="medium"
+      tintColor={color}
+      type="hierarchical"
+      resizeMode="scaleAspectFit"
+    />
+  );
+}
+
+function SegmentedTabButton({
+  icon,
+  label,
+  selected,
+  badgeCount,
+  focusable,
+  onPress,
+  onFocus,
+}: {
+  icon: SFSymbol;
+  label: string;
+  selected: boolean;
+  badgeCount?: number;
   focusable: boolean;
-  preferredFocus?: boolean;
   onPress: () => void;
   onFocus: () => void;
-};
+}) {
+  const [focused, setFocused] = useState(false);
+  const scale = useTvFocusSpring(focused, 1.05);
+
+  useEffect(() => {
+    if (!focusable) setFocused(false);
+  }, [focusable]);
+
+  const fgColor = focused
+    ? '#141312'
+    : selected
+      ? '#f6ddb0'
+      : 'rgba(240, 236, 228, 0.78)';
+
+  return (
+    <Animated.View style={{ transform: [{ scale }] }}>
+      <Pressable
+        focusable={focusable}
+        tvParallaxProperties={{ enabled: false }}
+        onFocus={() => {
+          setFocused(true);
+          onFocus();
+        }}
+        onBlur={() => setFocused(false)}
+        onPress={onPress}
+        style={[
+          styles.tabBtn,
+          selected && styles.tabBtnSelected,
+          focused && styles.tabBtnFocused,
+        ]}
+      >
+        <TabIcon name={icon} color={fgColor} size={18} />
+        <Text style={[styles.tabLabel, { color: fgColor }]} numberOfLines={1}>
+          {label}
+        </Text>
+        {badgeCount ? (
+          <View style={[styles.tabDot, focused && styles.tabDotFocused]}>
+            <Text style={[styles.tabDotText, focused && styles.tabDotTextFocused]}>
+              {badgeCount}
+            </Text>
+          </View>
+        ) : null}
+      </Pressable>
+    </Animated.View>
+  );
+}
 
 function ExhibitionCard({
   spec,
@@ -95,154 +169,127 @@ function ExhibitionCard({
   preferredFocus,
   onPress,
   onFocus,
-}: ExhibitionCardProps) {
-  const [focused, setFocused] = useState(false);
-
-  useEffect(() => {
-    if (!focusable) setFocused(false);
-  }, [focusable]);
-
-  return (
-    <Pressable
-      focusable={focusable}
-      hasTVPreferredFocus={preferredFocus}
-      tvParallaxProperties={{ enabled: false }}
-      onFocus={() => {
-        setFocused(true);
-        onFocus();
-      }}
-      onBlur={() => setFocused(false)}
-      onPress={onPress}
-      style={[
-        styles.card,
-        active && styles.cardActive,
-        focused && styles.cardFocused,
-      ]}
-    >
-      <Image
-        source={spec.thumb}
-        contentFit="cover"
-        style={[styles.cardImage, spec.warmTint && styles.cardImageDim]}
-      />
-      {spec.warmTint && <View pointerEvents="none" style={styles.cardWarmWash} />}
-      <View pointerEvents="none" style={styles.cardGradient}>
-        {active && (
-          <View style={styles.activeBadge}>
-            <Text style={styles.activeBadgeText}>ACTIVE</Text>
-          </View>
-        )}
-        <View style={styles.cardCopy}>
-          <Text style={styles.cardName} numberOfLines={2}>
-            {spec.title}
-          </Text>
-          <Text style={styles.cardSub} numberOfLines={1}>
-            {spec.subtitle}
-          </Text>
-        </View>
-      </View>
-    </Pressable>
-  );
-}
-
-type FilterPillProps = {
-  label: string;
-  value: string;
+}: {
+  spec: ExhibitionCardSpec;
   active: boolean;
   focusable: boolean;
+  preferredFocus?: boolean;
   onPress: () => void;
   onFocus: () => void;
-};
-
-function FilterPill({ label, value, active, focusable, onPress, onFocus }: FilterPillProps) {
+}) {
   const [focused, setFocused] = useState(false);
+  const scale = useTvFocusSpring(focused, 1.055);
 
   useEffect(() => {
     if (!focusable) setFocused(false);
   }, [focusable]);
 
   return (
-    <Pressable
-      focusable={focusable}
-      tvParallaxProperties={{ enabled: false }}
-      onFocus={() => {
-        setFocused(true);
-        onFocus();
-      }}
-      onBlur={() => setFocused(false)}
-      onPress={onPress}
-      style={[
-        styles.pill,
-        active && styles.pillActive,
-        focused && styles.pillFocused,
-      ]}
-    >
-      <Text
+    <Animated.View style={[styles.cardFlex, { transform: [{ scale }], zIndex: focused ? 6 : 1 }]}>
+      <Pressable
+        focusable={focusable}
+        hasTVPreferredFocus={preferredFocus}
+        tvParallaxProperties={{
+          enabled: true,
+          shiftDistanceX: 4,
+          shiftDistanceY: 4,
+          tiltAngle: 0.03,
+          magnification: 1.03,
+        }}
+        onFocus={() => {
+          setFocused(true);
+          onFocus();
+        }}
+        onBlur={() => setFocused(false)}
+        onPress={onPress}
         style={[
-          styles.pillKey,
-          active && styles.pillKeyActive,
-          focused && styles.pillKeyFocused,
+          styles.card,
+          active && styles.cardActive,
+          focused && styles.cardFocused,
         ]}
-        numberOfLines={1}
       >
-        {label}
-      </Text>
-      <Text
-        style={[
-          styles.pillValue,
-          active && styles.pillValueActive,
-          focused && styles.pillValueFocused,
-        ]}
-        numberOfLines={1}
-      >
-        {value}
-      </Text>
-    </Pressable>
+        <Image
+          source={spec.thumb}
+          contentFit="cover"
+          style={[styles.cardImage, spec.warmTint && styles.cardImageDim]}
+        />
+        {spec.warmTint && <View pointerEvents="none" style={styles.cardWarmWash} />}
+        <View pointerEvents="none" style={styles.cardGradient}>
+          {active && (
+            <View style={styles.activeBadge}>
+              <Text style={styles.activeBadgeText}>NOW PLAYING</Text>
+            </View>
+          )}
+          <View style={styles.cardCopy}>
+            <Text style={styles.cardName} numberOfLines={2}>
+              {spec.title}
+            </Text>
+            <Text style={styles.cardSub} numberOfLines={1}>
+              {spec.subtitle}
+            </Text>
+          </View>
+        </View>
+      </Pressable>
+    </Animated.View>
   );
 }
 
-type ActionChipProps = {
+function VisitChip({
+  icon,
+  title,
+  subtitle,
+  active,
+  focusable,
+  onPress,
+  onFocus,
+}: {
+  icon: SFSymbol;
   title: string;
-  subtitle?: string;
+  subtitle: string;
   active?: boolean;
   focusable: boolean;
   onPress: () => void;
   onFocus: () => void;
-};
-
-function ActionChip({ title, subtitle, active, focusable, onPress, onFocus }: ActionChipProps) {
+}) {
   const [focused, setFocused] = useState(false);
+  const scale = useTvFocusSpring(focused, 1.04);
 
   useEffect(() => {
     if (!focusable) setFocused(false);
   }, [focusable]);
 
+  const iconColor = focused ? '#141312' : active ? '#f6ddb0' : 'rgba(244, 240, 232, 0.80)';
+
   return (
-    <Pressable
-      focusable={focusable}
-      tvParallaxProperties={{ enabled: false }}
-      onFocus={() => {
-        setFocused(true);
-        onFocus();
-      }}
-      onBlur={() => setFocused(false)}
-      onPress={onPress}
-      style={[
-        styles.chip,
-        active && styles.chipActive,
-        focused && styles.chipFocused,
-      ]}
-    >
-      <Text
+    <Animated.View style={[styles.chipFlex, { transform: [{ scale }], zIndex: focused ? 4 : 1 }]}>
+      <Pressable
+        focusable={focusable}
+        tvParallaxProperties={{ enabled: false }}
+        onFocus={() => {
+          setFocused(true);
+          onFocus();
+        }}
+        onBlur={() => setFocused(false)}
+        onPress={onPress}
         style={[
-          styles.chipTitle,
-          active && styles.chipTitleActive,
-          focused && styles.chipTitleFocused,
+          styles.chip,
+          active && styles.chipActive,
+          focused && styles.chipFocused,
         ]}
-        numberOfLines={1}
       >
-        {title}
-      </Text>
-      {subtitle ? (
+        <View style={styles.chipTop}>
+          <TabIcon name={icon} color={iconColor} size={18} />
+          <Text
+            style={[
+              styles.chipTitle,
+              active && styles.chipTitleActive,
+              focused && styles.chipTitleFocused,
+            ]}
+            numberOfLines={1}
+          >
+            {title}
+          </Text>
+        </View>
         <Text
           style={[
             styles.chipSub,
@@ -253,13 +300,101 @@ function ActionChip({ title, subtitle, active, focusable, onPress, onFocus }: Ac
         >
           {subtitle}
         </Text>
-      ) : null}
-    </Pressable>
+      </Pressable>
+    </Animated.View>
+  );
+}
+
+function SettingTile({
+  icon,
+  label,
+  value,
+  description,
+  active,
+  focusable,
+  preferredFocus,
+  onPress,
+  onFocus,
+}: {
+  icon: SFSymbol;
+  label: string;
+  value: string;
+  description?: string;
+  active?: boolean;
+  focusable: boolean;
+  preferredFocus?: boolean;
+  onPress: () => void;
+  onFocus: () => void;
+}) {
+  const [focused, setFocused] = useState(false);
+  const scale = useTvFocusSpring(focused, 1.04);
+
+  useEffect(() => {
+    if (!focusable) setFocused(false);
+  }, [focusable]);
+
+  const iconColor = focused ? '#141312' : active ? '#f6ddb0' : 'rgba(244, 240, 232, 0.82)';
+
+  return (
+    <Animated.View style={[styles.tileFlex, { transform: [{ scale }], zIndex: focused ? 5 : 1 }]}>
+      <Pressable
+        focusable={focusable}
+        hasTVPreferredFocus={preferredFocus}
+        tvParallaxProperties={{ enabled: false }}
+        onFocus={() => {
+          setFocused(true);
+          onFocus();
+        }}
+        onBlur={() => setFocused(false)}
+        onPress={onPress}
+        style={[
+          styles.tile,
+          active && styles.tileActive,
+          focused && styles.tileFocused,
+        ]}
+      >
+        <View style={styles.tileHeader}>
+          <TabIcon name={icon} color={iconColor} size={22} />
+          <Text
+            style={[
+              styles.tileLabel,
+              active && styles.tileLabelActive,
+              focused && styles.tileLabelFocused,
+            ]}
+            numberOfLines={1}
+          >
+            {label}
+          </Text>
+        </View>
+        <Text
+          style={[
+            styles.tileValue,
+            active && styles.tileValueActive,
+            focused && styles.tileValueFocused,
+          ]}
+          numberOfLines={1}
+        >
+          {value}
+        </Text>
+        {description ? (
+          <Text
+            style={[styles.tileDesc, focused && styles.tileDescFocused]}
+            numberOfLines={2}
+          >
+            {description}
+          </Text>
+        ) : null}
+      </Pressable>
+    </Animated.View>
   );
 }
 
 /**
- * Curated Exhibitions Ribbon + Authored Finite Visits + Living-Room OLED Controls + Quick Filter Bar.
+ * Native tvOS 26/27 Liquid Glass Tabbed Gallery Sheet.
+ *
+ * Uses a floating Liquid Glass segmented tab bar (`Exhibitions` · `Filters` · `OLED Care`)
+ * so each view preserves generous 10-foot Apple TV breathing room, native safe-area margins
+ * (90pt sides / 60pt bottom), tactile spring focus elevation, and 3D artwork card parallax.
  */
 export function ExhibitionsOverlay({
   GlassSurface,
@@ -284,18 +419,23 @@ export function ExhibitionsOverlay({
   onCycleOrientation,
   onCycleMood,
   onCyclePace,
+  onResetFilters,
   onCycleSessionDuration,
   onCycleGalleryHours,
   onToggleHdrWarning,
   onInteraction,
 }: ExhibitionsOverlayProps) {
+  const [activeTab, setActiveTab] = useState<OverlayTab>('exhibitions');
   const [showRecent, setShowRecent] = useState(false);
   const [focusHint, setFocusHint] = useState(
     'Select an exhibition or finite museum visit · Back to return'
   );
 
   useEffect(() => {
-    if (!visible) setShowRecent(false);
+    if (!visible) {
+      setShowRecent(false);
+      setActiveTab('exhibitions');
+    }
   }, [visible]);
 
   const cards: ExhibitionCardSpec[] = [
@@ -304,7 +444,7 @@ export function ExhibitionsOverlay({
       title: 'Impressionist Light',
       subtitle: 'NGA · Met · CMA',
       thumb: THUMB_MONET,
-      hint: 'Sunlit Impressionist & early modern paintings across museums',
+      hint: 'Sunlit Impressionist & early modern paintings across four museums',
     },
     {
       id: 'evening-nocturnes',
@@ -329,11 +469,11 @@ export function ExhibitionsOverlay({
     },
     {
       id: 'favorites',
-      title: '★ Your Favorites',
+      title: 'Your Favorites',
       subtitle:
         favoriteCount > 0
           ? `${favoriteCount} Saved ${favoriteCount === 1 ? 'Work' : 'Works'}`
-          : 'Save works with ♥',
+          : 'Save with ♥',
       thumb: THUMB_MONET,
       warmTint: true,
       hint:
@@ -343,27 +483,29 @@ export function ExhibitionsOverlay({
     },
   ];
 
-  const isFiltered =
-    filters.exhibition !== 'all' ||
-    filters.museum !== 'all' ||
-    filters.subject !== 'all' ||
-    filters.orientation !== 'all' ||
-    filters.mood !== 'all' ||
-    Boolean(filters.artist);
+  const activeFilterCount =
+    (filters.museum !== 'all' ? 1 : 0) +
+    (filters.subject !== 'all' ? 1 : 0) +
+    (filters.orientation !== 'all' ? 1 : 0) +
+    (filters.mood !== 'all' ? 1 : 0) +
+    (filters.pace !== '5m' ? 1 : 0) +
+    (filters.artist ? 1 : 0);
+
+  const isFiltered = filters.exhibition !== 'all' || activeFilterCount > 0;
 
   const headerMeta = activeAuthoredShowTitle
-    ? `Playing finite show: ${activeAuthoredShowTitle}`
+    ? `Now Playing: ${activeAuthoredShowTitle}`
     : filters.artist
-      ? `Artist: ${filters.artist} (${matchingCount.toLocaleString()})`
+      ? `Artist: ${filters.artist} · ${matchingCount.toLocaleString()}`
       : isFiltered
         ? `${matchingCount.toLocaleString()} matching ${matchingCount === 1 ? 'work' : 'works'}`
-        : `${totalPaintingsCount.toLocaleString()} CC0 paintings across 4 museums`;
+        : `${totalPaintingsCount.toLocaleString()} CC0 paintings · 4 museums`;
 
   const displaySummary =
     displayMode?.displayState === 'hdr'
       ? suppressHdrWarning
-        ? 'HDR (Alert Off)'
-        : 'HDR Active'
+        ? 'HDR · Alert Off'
+        : 'HDR Detected'
       : displayMode?.displayState === 'sdr'
         ? suppressHdrWarning
           ? 'SDR · Alert Off'
@@ -380,195 +522,311 @@ export function ExhibitionsOverlay({
   return (
     <View style={styles.root}>
       <View style={styles.scrim}>
-        <View style={styles.headerRow}>
-          <Text style={styles.headerTitle}>
-            {showRecent ? 'RECENTLY VIEWED' : 'CURATED EXHIBITIONS'}
+        {/* Top tvOS Native Liquid Glass Segmented Tab Bar + Live Count */}
+        <View style={styles.topBar}>
+          <TVFocusGuideView autoFocus style={styles.tabBarGuide}>
+            <GlassSurface tintColor="rgba(20, 20, 24, 0.30)" style={styles.tabBar}>
+              <SegmentedTabButton
+                icon="photo.on.rectangle.angled"
+                label="Exhibitions"
+                selected={activeTab === 'exhibitions'}
+                focusable={visible}
+                onPress={() => {
+                  setActiveTab('exhibitions');
+                  setShowRecent(false);
+                  onInteraction();
+                }}
+                onFocus={() => {
+                  setActiveTab('exhibitions');
+                  handleFocus('Browse curated museum exhibitions & 20-minute finite visits');
+                }}
+              />
+              <SegmentedTabButton
+                icon="slider.horizontal.3"
+                label="Filters"
+                selected={activeTab === 'filters'}
+                badgeCount={activeFilterCount > 0 ? activeFilterCount : undefined}
+                focusable={visible}
+                onPress={() => {
+                  setActiveTab('filters');
+                  onInteraction();
+                }}
+                onFocus={() => {
+                  setActiveTab('filters');
+                  handleFocus('Filter by Museum, Subject, TV Fit, Measured Mood & Rotation Pace');
+                }}
+              />
+              <SegmentedTabButton
+                icon="sparkles.tv"
+                label="OLED Care"
+                selected={activeTab === 'oled'}
+                focusable={visible}
+                onPress={() => {
+                  setActiveTab('oled');
+                  onInteraction();
+                }}
+                onFocus={() => {
+                  setActiveTab('oled');
+                  handleFocus('Configure Stop Timer, Gallery Hours & SDR/HDR display protection');
+                }}
+              />
+            </GlassSurface>
+          </TVFocusGuideView>
+
+          <Text style={styles.headerMeta} numberOfLines={1}>
+            {headerMeta}
           </Text>
-          <Text style={styles.headerMeta}>{headerMeta}</Text>
         </View>
 
-        {showRecent && recentEntries.length > 0 ? (
-          <TVFocusGuideView autoFocus style={styles.rowGuide}>
-            <View style={styles.cardsRow}>
-              {recentEntries.slice(0, 5).map((item, idx) => (
-                <Pressable
-                  key={item.id}
+        {/* Tab 1: Curated Exhibitions + Finite Museum Visits */}
+        {activeTab === 'exhibitions' && (
+          <View key="tab-exhibitions" style={styles.tabBody}>
+            {showRecent && recentEntries.length > 0 ? (
+              <TVFocusGuideView autoFocus style={styles.rowGuide}>
+                <View style={styles.cardsRow}>
+                  {recentEntries.slice(0, 5).map((item, idx) => (
+                    <Pressable
+                      key={item.id}
+                      focusable={visible}
+                      hasTVPreferredFocus={visible && idx === 0}
+                      tvParallaxProperties={{
+                        enabled: true,
+                        shiftDistanceX: 4,
+                        shiftDistanceY: 4,
+                        tiltAngle: 0.03,
+                        magnification: 1.03,
+                      }}
+                      onFocus={() =>
+                        handleFocus(`Reopen "${item.title}" by ${item.artist || 'Unknown'}`)
+                      }
+                      onPress={() => onJumpToRecent(item)}
+                      style={({ focused }) => [
+                        styles.card,
+                        styles.cardFlex,
+                        focused && styles.cardFocused,
+                      ]}
+                    >
+                      <Image
+                        source={item.localSource ?? getThumbnailUrl(item)}
+                        contentFit="cover"
+                        style={styles.cardImage}
+                      />
+                      <View pointerEvents="none" style={styles.cardGradient}>
+                        <View style={styles.cardCopy}>
+                          <Text style={styles.cardName} numberOfLines={2}>
+                            {item.title}
+                          </Text>
+                          <Text style={styles.cardSub} numberOfLines={1}>
+                            {item.date || item.artist}
+                          </Text>
+                        </View>
+                      </View>
+                    </Pressable>
+                  ))}
+                </View>
+              </TVFocusGuideView>
+            ) : (
+              <TVFocusGuideView autoFocus style={styles.rowGuide}>
+                <View style={styles.cardsRow}>
+                  {cards.map((card, index) => (
+                    <ExhibitionCard
+                      key={card.id}
+                      spec={card}
+                      active={!activeAuthoredShowTitle && filters.exhibition === card.id}
+                      focusable={visible}
+                      preferredFocus={
+                        visible &&
+                        (filters.exhibition === card.id ||
+                          (filters.exhibition === 'all' && index === 0))
+                      }
+                      onPress={() => onSelectExhibition(card.id)}
+                      onFocus={() => handleFocus(card.hint)}
+                    />
+                  ))}
+                </View>
+              </TVFocusGuideView>
+            )}
+
+            <TVFocusGuideView autoFocus style={styles.rowGuide}>
+              <View style={styles.chipsRow}>
+                <VisitChip
+                  icon="moon.stars.fill"
+                  title="Evening Gallery"
+                  subtitle="Dark OLED · 60m"
+                  active={
+                    !activeAuthoredShowTitle &&
+                    filters.exhibition === 'evening-nocturnes' &&
+                    sessionDuration === '1h'
+                  }
                   focusable={visible}
-                  hasTVPreferredFocus={visible && idx === 0}
-                  tvParallaxProperties={{ enabled: false }}
+                  onPress={onStartEveningGallery}
                   onFocus={() =>
-                    handleFocus(`Jump back to "${item.title}" by ${item.artist || 'Unknown'}`)
+                    handleFocus(
+                      'One-tap living-room preset: measured Dark OLED works, no auto-titles, 60-min stop timer'
+                    )
                   }
-                  onPress={() => onJumpToRecent(item)}
-                  style={({ focused }) => [styles.card, focused && styles.cardFocused]}
-                >
-                  <Image
-                    source={item.localSource ?? getThumbnailUrl(item)}
-                    contentFit="cover"
-                    style={styles.cardImage}
-                  />
-                  <View pointerEvents="none" style={styles.cardGradient}>
-                    <View style={styles.cardCopy}>
-                      <Text style={styles.cardName} numberOfLines={2}>
-                        {item.title}
-                      </Text>
-                      <Text style={styles.cardSub} numberOfLines={1}>
-                        {item.date || item.artist}
-                      </Text>
-                    </View>
-                  </View>
-                </Pressable>
-              ))}
-            </View>
-          </TVFocusGuideView>
-        ) : (
-          <TVFocusGuideView autoFocus style={styles.rowGuide}>
-            <View style={styles.cardsRow}>
-              {cards.map((card, index) => (
-                <ExhibitionCard
-                  key={card.id}
-                  spec={card}
-                  active={!activeAuthoredShowTitle && filters.exhibition === card.id}
-                  focusable={visible}
-                  preferredFocus={
-                    visible &&
-                    (filters.exhibition === card.id ||
-                      (filters.exhibition === 'all' && index === 0))
-                  }
-                  onPress={() => onSelectExhibition(card.id)}
-                  onFocus={() => handleFocus(card.hint)}
                 />
-              ))}
-            </View>
-          </TVFocusGuideView>
+                {authoredExhibitions.map((show) => (
+                  <VisitChip
+                    key={show.id}
+                    icon="play.rectangle"
+                    title={show.title}
+                    subtitle={show.durationLabel}
+                    active={activeAuthoredShowTitle === show.title}
+                    focusable={visible}
+                    onPress={() => onStartAuthoredExhibition(show.id)}
+                    onFocus={() => handleFocus(`${show.subtitle} · ${show.openingNote}`)}
+                  />
+                ))}
+                {recentEntries.length > 0 && (
+                  <VisitChip
+                    icon="clock.arrow.circlepath"
+                    title={showRecent ? 'All Exhibitions' : 'Recently Viewed'}
+                    subtitle={`${Math.min(5, recentEntries.length)} works`}
+                    active={showRecent}
+                    focusable={visible}
+                    onPress={() => setShowRecent((prev) => !prev)}
+                    onFocus={() => handleFocus('Revisit paintings from your recent sessions')}
+                  />
+                )}
+              </View>
+            </TVFocusGuideView>
+          </View>
         )}
 
-        {/* Authored Finite Visits + One-Tap Evening Gallery + Recently Viewed toggle */}
-        <TVFocusGuideView autoFocus style={styles.rowGuide}>
-          <View style={styles.chipsRow}>
-            <ActionChip
-              title="Evening Gallery"
-              subtitle="Dark OLED · 60m"
-              active={
-                !activeAuthoredShowTitle &&
-                filters.exhibition === 'evening-nocturnes' &&
-                sessionDuration === '1h'
-              }
-              focusable={visible}
-              onPress={onStartEveningGallery}
-              onFocus={() =>
-                handleFocus(
-                  'One-tap living-room preset: measured Dark OLED paintings, no auto-captions, 60-min stop timer'
-                )
-              }
-            />
-            {authoredExhibitions.map((show) => (
-              <ActionChip
-                key={show.id}
-                title={show.title}
-                subtitle={show.durationLabel}
-                active={activeAuthoredShowTitle === show.title}
-                focusable={visible}
-                onPress={() => onStartAuthoredExhibition(show.id)}
-                onFocus={() => handleFocus(`${show.subtitle} (${show.openingNote})`)}
-              />
-            ))}
-            {recentEntries.length > 0 && (
-              <ActionChip
-                title={showRecent ? 'Back to Shows' : 'Recently Viewed'}
-                subtitle={`${Math.min(5, recentEntries.length)} works`}
-                active={showRecent}
-                focusable={visible}
-                onPress={() => setShowRecent((prev) => !prev)}
-                onFocus={() => handleFocus('Revisit paintings from your recent sessions')}
-              />
+        {/* Tab 2: Spacious tvOS Filter Tiles */}
+        {activeTab === 'filters' && (
+          <View key="tab-filters" style={styles.tabBody}>
+            <TVFocusGuideView autoFocus style={styles.rowGuide}>
+              <View style={styles.tilesRow}>
+                <SettingTile
+                  icon="building.columns"
+                  label="Museum"
+                  value={MUSEUM_FILTER_LABELS[filters.museum]}
+                  description="Cleveland, NGA, SMK Denmark, or The Met"
+                  active={filters.museum !== 'all'}
+                  focusable={visible}
+                  preferredFocus={visible && activeTab === 'filters'}
+                  onPress={onCycleMuseum}
+                  onFocus={() => handleFocus('Press Select to cycle museum collections')}
+                />
+                <SettingTile
+                  icon="paintpalette"
+                  label="Subject"
+                  value={SUBJECT_FILTER_LABELS[filters.subject]}
+                  description="Landscapes, seascapes, portraits, night"
+                  active={filters.subject !== 'all'}
+                  focusable={visible}
+                  onPress={onCycleSubject}
+                  onFocus={() => handleFocus('Press Select to cycle artwork themes')}
+                />
+                <SettingTile
+                  icon="aspectratio"
+                  label="TV Fit"
+                  value={ORIENTATION_FILTER_LABELS[filters.orientation]}
+                  description="All shapes, 16:9 Landscape, or Portrait"
+                  active={filters.orientation !== 'all'}
+                  focusable={visible}
+                  onPress={onCycleOrientation}
+                  onFocus={() => handleFocus('Press Select to match artwork orientation to your TV')}
+                />
+                <SettingTile
+                  icon="circle.lefthalf.filled"
+                  label="Mood"
+                  value={MOOD_FILTER_LABELS[filters.mood]}
+                  description="Pixel-measured Dark OLED, Warm, Cool, Airy"
+                  active={filters.mood !== 'all'}
+                  focusable={visible}
+                  onPress={onCycleMood}
+                  onFocus={() => handleFocus('Press Select to filter by measured luminance & palette')}
+                />
+                <SettingTile
+                  icon="timer"
+                  label="Pace"
+                  value={SLIDE_PACE_LABELS[filters.pace]}
+                  description="1m, 2m, 3m, or 5m max OLED ceiling"
+                  active={filters.pace !== '5m'}
+                  focusable={visible}
+                  onPress={onCyclePace}
+                  onFocus={() => handleFocus('Press Select to adjust rotation pace (5m strict OLED cap)')}
+                />
+              </View>
+            </TVFocusGuideView>
+
+            {activeFilterCount > 0 && (
+              <TVFocusGuideView autoFocus style={styles.resetGuide}>
+                <Pressable
+                  focusable={visible}
+                  tvParallaxProperties={{ enabled: false }}
+                  onFocus={() => handleFocus('Clear all active filters and return to full curated galleries')}
+                  onPress={onResetFilters}
+                  style={({ focused }) => [styles.resetBtn, focused && styles.resetBtnFocused]}
+                >
+                  {({ focused }) => (
+                    <Text style={[styles.resetLabel, focused && styles.resetLabelFocused]}>
+                      Reset All Filters
+                    </Text>
+                  )}
+                </Pressable>
+              </TVFocusGuideView>
             )}
           </View>
-        </TVFocusGuideView>
+        )}
 
-        {/* 5-Pill Quick Filter Bar */}
-        <TVFocusGuideView autoFocus style={styles.rowGuide}>
-          <GlassSurface tintColor="rgba(18, 18, 22, 0.24)" style={styles.filterBar}>
-            <FilterPill
-              label="Museum"
-              value={MUSEUM_FILTER_LABELS[filters.museum]}
-              active={filters.museum !== 'all'}
-              focusable={visible}
-              onPress={onCycleMuseum}
-              onFocus={() => handleFocus('Filter by museum (Cleveland, NGA, SMK Denmark, The Met)')}
-            />
-            <FilterPill
-              label="Subject"
-              value={SUBJECT_FILTER_LABELS[filters.subject]}
-              active={filters.subject !== 'all'}
-              focusable={visible}
-              onPress={onCycleSubject}
-              onFocus={() => handleFocus('Narrow by theme (Landscapes, Seascapes, Portraits, Still Life, Night)')}
-            />
-            <FilterPill
-              label="Fit"
-              value={ORIENTATION_FILTER_LABELS[filters.orientation]}
-              active={filters.orientation !== 'all'}
-              focusable={visible}
-              onPress={onCycleOrientation}
-              onFocus={() => handleFocus('Match TV shape (All, Landscape 16:9, or Portrait)')}
-            />
-            <FilterPill
-              label="Mood"
-              value={MOOD_FILTER_LABELS[filters.mood]}
-              active={filters.mood !== 'all'}
-              focusable={visible}
-              onPress={onCycleMood}
-              onFocus={() => handleFocus('Filter by measured luminance & palette (Dark OLED, Warm, Cool, Airy)')}
-            />
-            <FilterPill
-              label="Pace"
-              value={SLIDE_PACE_LABELS[filters.pace]}
-              active={filters.pace !== '5m'}
-              focusable={visible}
-              onPress={onCyclePace}
-              onFocus={() => handleFocus('OLED-safe rotation interval (1m, 2m, 3m, or 5m max)')}
-            />
-          </GlassSurface>
-        </TVFocusGuideView>
+        {/* Tab 3: Apple TV Settings-style OLED Care */}
+        {activeTab === 'oled' && (
+          <View key="tab-oled" style={styles.tabBody}>
+            <TVFocusGuideView autoFocus style={styles.rowGuide}>
+              <View style={styles.tilesRow}>
+                <SettingTile
+                  icon="hourglass"
+                  label="Stop Timer"
+                  value={SESSION_DURATION_LABELS[sessionDuration]}
+                  description="Fades cleanly to pure black and releases tvOS sleep timer"
+                  active={sessionDuration !== '2h'}
+                  focusable={visible}
+                  preferredFocus={visible && activeTab === 'oled'}
+                  onPress={onCycleSessionDuration}
+                  onFocus={() => handleFocus('Press Select to choose 1 hour, 2 hours, or 4 hours')}
+                />
+                <SettingTile
+                  icon="moon.haze"
+                  label="Gallery Hours"
+                  value={GALLERY_HOURS_LABELS[galleryHours]}
+                  description="Smart Night switches to Dark OLED at 8pm & blacks out 11pm–7am"
+                  active={galleryHours !== 'off'}
+                  focusable={visible}
+                  onPress={onCycleGalleryHours}
+                  onFocus={() => handleFocus('Press Select to schedule active living-room hours')}
+                />
+                <SettingTile
+                  icon="display.trianglebadge.exclamationmark"
+                  label="OLED Display"
+                  value={displaySummary}
+                  description={
+                    suppressHdrWarning
+                      ? 'HDR warning is silenced — Select to re-enable & re-check display'
+                      : 'Monitors SDR/HDR headroom & Match Content automatically'
+                  }
+                  active={displayMode?.displayState === 'hdr' || suppressHdrWarning}
+                  focusable={visible}
+                  onPress={onToggleHdrWarning}
+                  onFocus={() =>
+                    handleFocus(
+                      suppressHdrWarning
+                        ? 'Press Select to re-enable the HDR warning and check display mode'
+                        : 'Press Select to re-check current SDR/HDR output immediately'
+                    )
+                  }
+                />
+              </View>
+            </TVFocusGuideView>
 
-        {/* OLED Care, Gallery Hours & Display Status Row */}
-        <TVFocusGuideView autoFocus style={styles.rowGuide}>
-          <GlassSurface tintColor="rgba(18, 18, 22, 0.22)" style={styles.filterBar}>
-            <FilterPill
-              label="Stop Timer"
-              value={SESSION_DURATION_LABELS[sessionDuration]}
-              active={sessionDuration !== '2h'}
-              focusable={visible}
-              onPress={onCycleSessionDuration}
-              onFocus={() => handleFocus('Automatically fade to pure black & release keep-awake after 1h, 2h, or 4h')}
-            />
-            <FilterPill
-              label="Gallery Hours"
-              value={GALLERY_HOURS_LABELS[galleryHours]}
-              active={galleryHours !== 'off'}
-              focusable={visible}
-              onPress={onCycleGalleryHours}
-              onFocus={() =>
-                handleFocus('Schedule active gallery hours (Smart Night auto-switches to Dark OLED at 8pm & blacks out 11pm–7am)')
-              }
-            />
-            <FilterPill
-              label="OLED Display"
-              value={displaySummary}
-              active={displayMode?.displayState === 'hdr' || suppressHdrWarning}
-              focusable={visible}
-              onPress={onToggleHdrWarning}
-              onFocus={() =>
-                handleFocus(
-                  suppressHdrWarning
-                    ? 'HDR alert is currently disabled — press Select to re-enable & check display'
-                    : 'Re-check SDR/HDR display mode (or toggle HDR alert)'
-                )
-              }
-            />
-          </GlassSurface>
-        </TVFocusGuideView>
+            <Text style={styles.oledPolicyNote}>
+              Always-on protections: 5 min max exposure per work · Native Swift blanking watchdog · ±36px 4K pixel-shift orbit · Per-artwork APL dimming
+            </Text>
+          </View>
+        )}
 
         <View style={styles.footerRow}>
           <Text style={styles.footerHint} numberOfLines={1}>
@@ -588,56 +846,110 @@ const styles = StyleSheet.create({
   },
   scrim: {
     width: '100%',
-    paddingTop: 56,
-    paddingHorizontal: 84,
-    paddingBottom: 34,
-    gap: 16,
+    paddingTop: 72,
+    paddingHorizontal: TV_SAFE_HORIZONTAL,
+    paddingBottom: TV_SAFE_VERTICAL,
+    gap: 24,
     experimental_backgroundImage:
-      'linear-gradient(to top, rgba(8, 8, 10, 0.96) 0%, rgba(8, 8, 10, 0.82) 72%, rgba(8, 8, 10, 0) 100%)',
+      'linear-gradient(to top, rgba(6, 6, 8, 0.96) 0%, rgba(6, 6, 8, 0.84) 68%, rgba(6, 6, 8, 0) 100%)',
   },
-  headerRow: {
+  topBar: {
     flexDirection: 'row',
-    alignItems: 'baseline',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 4,
+    gap: 24,
   },
-  headerTitle: {
-    color: 'rgba(240, 234, 222, 0.72)',
-    fontSize: 20,
+  tabBarGuide: {
+    alignSelf: 'flex-start',
+  },
+  tabBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 6,
+    borderRadius: 999,
+    gap: 6,
+  },
+  tabBtn: {
+    height: 50,
+    borderRadius: 25,
+    paddingHorizontal: 22,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    backgroundColor: 'transparent',
+  },
+  tabBtnSelected: {
+    backgroundColor: 'rgba(241, 208, 150, 0.18)',
+  },
+  tabBtnFocused: {
+    backgroundColor: 'rgba(255, 255, 255, 0.95)',
+    boxShadow: '0px 10px 26px rgba(0, 0, 0, 0.48)',
+  },
+  tabLabel: {
+    fontSize: 19,
     fontWeight: '600',
-    letterSpacing: 3.0,
+    letterSpacing: -0.2,
+  },
+  tabDot: {
+    minWidth: 22,
+    height: 22,
+    borderRadius: 11,
+    paddingHorizontal: 6,
+    backgroundColor: 'rgba(241, 208, 150, 0.28)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabDotFocused: {
+    backgroundColor: 'rgba(20, 19, 18, 0.16)',
+  },
+  tabDotText: {
+    color: '#f6ddb0',
+    fontSize: 13,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  tabDotTextFocused: {
+    color: '#141312',
   },
   headerMeta: {
-    color: 'rgba(241, 208, 150, 0.92)',
+    color: 'rgba(241, 208, 150, 0.90)',
     fontSize: 20,
     fontWeight: '500',
+    fontVariant: ['tabular-nums'],
+    flexShrink: 1,
+    textAlign: 'right',
+  },
+  tabBody: {
+    gap: 20,
+    minHeight: 314,
+    justifyContent: 'flex-end',
   },
   rowGuide: {
     width: '100%',
   },
   cardsRow: {
     flexDirection: 'row',
-    gap: 20,
+    gap: 22,
+  },
+  cardFlex: {
+    flex: 1,
   },
   card: {
-    flex: 1,
-    height: 196,
+    height: 214,
     borderRadius: 24,
     borderCurve: 'continuous',
     overflow: 'hidden',
     backgroundColor: '#17171c',
-    borderWidth: 3,
-    borderColor: 'rgba(255, 255, 255, 0.16)',
-    boxShadow: '0px 18px 40px rgba(0, 0, 0, 0.52)',
+    borderWidth: 2.5,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    boxShadow: '0px 16px 38px rgba(0, 0, 0, 0.50)',
   },
   cardActive: {
-    borderColor: 'rgba(241, 208, 150, 0.80)',
+    borderColor: 'rgba(241, 208, 150, 0.78)',
   },
   cardFocused: {
     borderColor: '#ffffff',
-    transform: [{ scale: 1.04 }],
-    boxShadow: '0px 26px 56px rgba(0, 0, 0, 0.82)',
-    zIndex: 4,
+    boxShadow: '0px 26px 56px rgba(0, 0, 0, 0.84)',
   },
   cardImage: {
     position: 'absolute',
@@ -645,7 +957,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    opacity: 0.80,
+    opacity: 0.84,
   },
   cardImageDim: {
     opacity: 0.56,
@@ -664,11 +976,11 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    paddingHorizontal: 18,
-    paddingVertical: 16,
+    paddingHorizontal: 20,
+    paddingVertical: 18,
     justifyContent: 'space-between',
     experimental_backgroundImage:
-      'linear-gradient(to top, rgba(10, 10, 12, 0.90) 0%, rgba(10, 10, 12, 0.22) 58%, rgba(10, 10, 12, 0) 100%)',
+      'linear-gradient(to top, rgba(8, 8, 10, 0.90) 0%, rgba(8, 8, 10, 0.18) 58%, rgba(8, 8, 10, 0) 100%)',
   },
   activeBadge: {
     alignSelf: 'flex-end',
@@ -681,7 +993,7 @@ const styles = StyleSheet.create({
   },
   activeBadgeText: {
     color: '#f6ddb0',
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '700',
     letterSpacing: 1.2,
   },
@@ -692,41 +1004,52 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontSize: 22,
     fontWeight: '600',
+    letterSpacing: -0.3,
     lineHeight: 26,
   },
   cardSub: {
-    color: 'rgba(240, 235, 226, 0.76)',
+    color: 'rgba(240, 235, 226, 0.74)',
     fontSize: 16,
     marginTop: 4,
   },
   chipsRow: {
     flexDirection: 'row',
-    gap: 14,
+    gap: 16,
+  },
+  chipFlex: {
+    flex: 1,
   },
   chip: {
-    flex: 1,
-    height: 66,
-    borderRadius: 18,
+    height: 78,
+    borderRadius: 20,
     borderCurve: 'continuous',
-    paddingHorizontal: 18,
+    paddingHorizontal: 20,
     backgroundColor: 'rgba(255, 255, 255, 0.08)',
     borderWidth: 1.5,
     borderColor: 'rgba(255, 255, 255, 0.12)',
     justifyContent: 'center',
+    gap: 4,
   },
   chipActive: {
-    backgroundColor: 'rgba(241, 208, 150, 0.20)',
-    borderColor: 'rgba(241, 208, 150, 0.56)',
+    backgroundColor: 'rgba(241, 208, 150, 0.18)',
+    borderColor: 'rgba(241, 208, 150, 0.54)',
   },
   chipFocused: {
-    backgroundColor: 'rgba(255, 255, 255, 0.94)',
+    backgroundColor: 'rgba(255, 255, 255, 0.95)',
     borderColor: '#ffffff',
-    transform: [{ scale: 1.03 }],
+    boxShadow: '0px 16px 36px rgba(0, 0, 0, 0.58)',
+  },
+  chipTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
   },
   chipTitle: {
     color: '#faf7f1',
     fontSize: 18,
     fontWeight: '600',
+    letterSpacing: -0.2,
+    flexShrink: 1,
   },
   chipTitleActive: {
     color: '#f6ddb0',
@@ -736,8 +1059,8 @@ const styles = StyleSheet.create({
   },
   chipSub: {
     color: 'rgba(236, 230, 220, 0.62)',
-    fontSize: 14,
-    marginTop: 2,
+    fontSize: 15,
+    fontVariant: ['tabular-nums'],
   },
   chipSubActive: {
     color: 'rgba(246, 221, 176, 0.82)',
@@ -745,73 +1068,117 @@ const styles = StyleSheet.create({
   chipSubFocused: {
     color: 'rgba(20, 19, 18, 0.68)',
   },
-  filterBar: {
+  tilesRow: {
+    flexDirection: 'row',
+    gap: 18,
+  },
+  tileFlex: {
+    flex: 1,
+  },
+  tile: {
+    minHeight: 196,
+    borderRadius: 24,
+    borderCurve: 'continuous',
+    paddingHorizontal: 24,
+    paddingVertical: 22,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  tileActive: {
+    backgroundColor: 'rgba(241, 208, 150, 0.16)',
+    borderColor: 'rgba(241, 208, 150, 0.52)',
+  },
+  tileFocused: {
+    backgroundColor: 'rgba(255, 255, 255, 0.95)',
+    borderColor: '#ffffff',
+    boxShadow: '0px 22px 46px rgba(0, 0, 0, 0.64)',
+  },
+  tileHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    padding: 8,
-    borderRadius: 999,
   },
-  pill: {
-    flex: 1,
-    height: 56,
-    borderRadius: 28,
-    paddingHorizontal: 20,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+  tileLabel: {
+    color: 'rgba(238, 234, 226, 0.68)',
+    fontSize: 17,
+    fontWeight: '600',
+    letterSpacing: -0.1,
+  },
+  tileLabelActive: {
+    color: 'rgba(246, 221, 176, 0.86)',
+  },
+  tileLabelFocused: {
+    color: 'rgba(20, 19, 18, 0.64)',
+  },
+  tileValue: {
+    color: '#faf7f1',
+    fontSize: 26,
+    fontWeight: '700',
+    letterSpacing: -0.4,
+    fontVariant: ['tabular-nums'],
+  },
+  tileValueActive: {
+    color: '#f6ddb0',
+  },
+  tileValueFocused: {
+    color: '#141312',
+  },
+  tileDesc: {
+    color: 'rgba(232, 226, 218, 0.56)',
+    fontSize: 15,
+    lineHeight: 20,
+  },
+  tileDescFocused: {
+    color: 'rgba(20, 19, 18, 0.66)',
+  },
+  resetGuide: {
+    alignSelf: 'flex-start',
+  },
+  resetBtn: {
+    height: 50,
+    borderRadius: 25,
+    paddingHorizontal: 26,
+    backgroundColor: 'rgba(255, 255, 255, 0.10)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.06)',
-    flexDirection: 'row',
+    borderColor: 'rgba(255, 255, 255, 0.14)',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
+    justifyContent: 'center',
   },
-  pillActive: {
-    backgroundColor: 'rgba(241, 208, 150, 0.20)',
-    borderColor: 'rgba(241, 208, 150, 0.52)',
-  },
-  pillFocused: {
-    backgroundColor: 'rgba(255, 255, 255, 0.94)',
+  resetBtnFocused: {
+    backgroundColor: 'rgba(255, 255, 255, 0.95)',
     borderColor: '#ffffff',
   },
-  pillKey: {
-    color: 'rgba(236, 230, 220, 0.54)',
-    fontSize: 16,
-    fontWeight: '500',
-  },
-  pillKeyActive: {
-    color: 'rgba(246, 221, 176, 0.78)',
-  },
-  pillKeyFocused: {
-    color: 'rgba(20, 19, 18, 0.56)',
-  },
-  pillValue: {
+  resetLabel: {
     color: '#faf7f1',
     fontSize: 17,
     fontWeight: '600',
-    flexShrink: 1,
-    textAlign: 'right',
   },
-  pillValueActive: {
-    color: '#f6ddb0',
-  },
-  pillValueFocused: {
+  resetLabelFocused: {
     color: '#141312',
+  },
+  oledPolicyNote: {
+    color: 'rgba(236, 230, 220, 0.50)',
+    fontSize: 16,
+    letterSpacing: 0.1,
+    paddingHorizontal: 4,
   },
   footerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 8,
-    marginTop: -4,
+    paddingHorizontal: 4,
   },
   footerHint: {
-    color: 'rgba(240, 234, 224, 0.64)',
-    fontSize: 15,
+    color: 'rgba(240, 234, 224, 0.62)',
+    fontSize: 16,
     flex: 1,
-    marginRight: 20,
+    marginRight: 24,
   },
   footerClose: {
-    color: 'rgba(240, 234, 224, 0.46)',
-    fontSize: 15,
+    color: 'rgba(240, 234, 224, 0.44)',
+    fontSize: 16,
   },
 });

@@ -1,28 +1,45 @@
 # Art Slideshow
 
-An Apple TV (tvOS) app built with Expo SDK 58 and `react-native-tvos` that turns an OLED TV into a calm, gallery-style art display—the slideshow side of Samsung's *The Frame*, powered by public-domain museum art, native tvOS Liquid Glass (`expo-glass-effect`) and Apple SF Symbols (`expo-symbols`), and OLED burn-in care.
+An Apple TV (tvOS) fine-art gallery built with Expo SDK 58 and `react-native-tvos` that turns an OLED TV into a calm, museum-grade art display—the slideshow side of Samsung's *The Frame*, powered by public-domain museum art, native tvOS Liquid Glass (`expo-glass-effect`) and Apple SF Symbols (`expo-symbols`), and hardware-first OLED burn-in protection.
 
-| Ambient Glow *(Default)* | Bottom Deck *(Liquid Glass)* |
+| Bottom Deck, Curator's Note & Send-to-Phone QR | Curated Exhibitions & Finite Museum Visits |
 |---|---|
-| ![Ambient Glow Default Frame](docs/screenshots/ambient-glow.jpg) | ![Liquid Glass Bottom Deck](docs/screenshots/panel-deck.jpg) |
+| ![Liquid Glass Bottom Deck with Curator Note and QR](docs/screenshots/panel-deck.jpg) | ![Curated Exhibitions and Finite Visits](docs/screenshots/exhibitions-overlay.jpg) |
 
-| Curator's Wall Sidebar *(Liquid Glass)* | Walnut Floater |
+| OLED Care, Gallery Hours & Stop Timer | Native OLED-Safe HDR Warning |
 |---|---|
-| ![Liquid Glass Wall Sidebar](docs/screenshots/panel-sidebar.jpg) | ![Walnut Floater Frame](docs/screenshots/walnut-floater.jpg) |
+| ![OLED Care Tab](docs/screenshots/oled-care.jpg) | ![HDR Output Detected Alert](docs/screenshots/hdr-warning.jpg) |
 
-| White Oak & Belgian Linen | Brushed Satin Brass |
+| 16:9 Fill *(OLED Edge-to-Edge)* | Gallery Diptych *(2-Up Portraits, OLED)* |
 |---|---|
-| ![White Oak and Belgian Linen Frame](docs/screenshots/oak-linen.jpg) | ![Brushed Satin Brass Frame](docs/screenshots/brushed-brass.jpg) |
+| ![16:9 Fill OLED Frame](docs/screenshots/fill-screen.jpg) | ![Gallery Diptych OLED Frame](docs/screenshots/gallery-diptych.jpg) |
 
-| Museum Salon Wall | Obsidian Mat |
+| Ambient Glow *(Default)* | Curator's Wall Sidebar *(Liquid Glass)* |
 |---|---|
-| ![Museum Salon Wall](docs/screenshots/salon-wall.jpg) | ![Obsidian Mat Frame](docs/screenshots/obsidian-mat.jpg) |
+| ![Ambient Glow Default Frame](docs/screenshots/ambient-glow.jpg) | ![Liquid Glass Wall Sidebar](docs/screenshots/panel-sidebar.jpg) |
 
-The bundled catalogue holds **19,665 CC0 artworks** (**7,629 color paintings**) across four public-domain museum collections — the [Cleveland Museum of Art](https://www.clevelandart.org/open-access) (`14,805`), the [National Gallery of Art](https://github.com/NationalGalleryOfArt/opendata) (`2,894`), [SMK — National Gallery of Denmark](https://open.smk.dk) (`1,900`), and [The Metropolitan Museum of Art](https://github.com/metmuseum/openaccess) curated highlights (`66`). Every work is delivered at 4K-ready resolution, and four iconic CC0 works are bundled locally for instant cold start and seamless offline fallback.
+<details>
+<summary><strong>More museum frame styles (Walnut Floater, White Oak & Linen, Brushed Brass, Salon Wall, Obsidian Mat)</strong></summary>
+
+| Walnut Floater | White Oak & Belgian Linen |
+|---|---|
+| ![Walnut Floater Frame](docs/screenshots/walnut-floater.jpg) | ![White Oak and Belgian Linen Frame](docs/screenshots/oak-linen.jpg) |
+
+| Brushed Satin Brass | Museum Salon Wall |
+|---|---|
+| ![Brushed Satin Brass Frame](docs/screenshots/brushed-brass.jpg) | ![Museum Salon Wall](docs/screenshots/salon-wall.jpg) |
+
+| Obsidian Mat |
+|---|
+| ![Obsidian Mat Frame](docs/screenshots/obsidian-mat.jpg) |
+
+</details>
+
+The bundled catalogue holds **19,665 CC0 artworks** (**7,629 color paintings**, with **5,623 paintings pixel-measured** for mean/highlight luminance, 3-stop palette, and smart focal-point cropping) across four public-domain museum collections — the [Cleveland Museum of Art](https://www.clevelandart.org/open-access) (`14,805`), the [National Gallery of Art](https://github.com/NationalGalleryOfArt/opendata) (`2,894`), [SMK — National Gallery of Denmark](https://open.smk.dk) (`1,900`), and [The Metropolitan Museum of Art](https://github.com/metmuseum/openaccess) curated highlights (`66`). Every work is delivered at 4K-ready resolution, and four iconic CC0 works are bundled locally for instant cold start and seamless offline fallback.
 
 Apple TV only. The app displays art while it is open in the foreground; it is not a system tvOS screensaver and does not run while the Apple TV sleeps.
 
-> **About this project:** Planned, built, and iteratively reviewed across multiple AI models (Claude, Codex/GPT, and Gemini) in T3 Code, then verified on the Apple TV 4K Simulator (`tvOS 27.2`).
+> **About this project:** Planned, built, and iteratively reviewed across multiple frontier AI models (Claude Opus, Codex/GPT, and Gemini) in T3 Code, and verified on Apple TV 4K (`tvOS 27.2`).
 
 ## Run on a local Apple TV Simulator
 
@@ -37,7 +54,7 @@ bun install
 bun run tvos
 ```
 
-`bun run tvos` (`expo run:ios`) handles everything automatically: prebuilding the tvOS Xcode project, installing Pods, booting an Apple TV Simulator, compiling, launching the app, and starting Metro.
+`bun run tvos` (`expo run:ios`) handles everything automatically: prebuilding the tvOS Xcode project, installing Pods (including the local `TvDisplayMode` Swift Expo module), booting an Apple TV Simulator, compiling, launching the app, and starting Metro.
 
 To test with faster slide transitions (15 seconds instead of 5 minutes):
 
@@ -48,7 +65,7 @@ EXPO_PUBLIC_INTERVAL_SECONDS=15 bun run tvos
 ## Commands
 
 ```sh
-# Run all unit tests (40 tests)
+# Run all unit tests (47 tests)
 bun test
 
 # Typecheck
@@ -56,6 +73,9 @@ bun run typecheck
 
 # Enrich & merge all 4 CC0 museums (Cleveland, NGA, SMK Denmark, The Met) into assets/catalogue.json
 bun tools/catalogue/ingest-museums.ts
+
+# Compute pixel-measured luminance, 3-stop palette, and focal-point metadata via native macOS Swift
+bun tools/catalogue/run-pixel-analysis.ts
 
 # Rebuild Cleveland base records from the museum's data dump
 bun tools/catalogue/build.ts path/to/data.json
@@ -70,71 +90,72 @@ bunx eas-cli build --platform ios --profile production --auto-submit
 ## Additional information
 
 <details>
-<summary><strong>Frame styles & collection filters</strong></summary>
+<summary><strong>9 museum frame styles & native tvOS gallery interface</strong></summary>
 
-### 8 Museum Frame Styles
-- **Ambient Glow** *(default)* — soft atmospheric blurred color wash derived from the current painting with softened edges for OLED uniformity
-- **16:9 Fill (OLED)** — edge-to-edge full-screen fill with an imperceptible slow Ken Burns drift (`scale 1.00×–1.06×`), eliminating static vertical pillarbox bars completely
+### 9 Curated Frame Styles
+- **Ambient Glow** *(default)* — fast, low-heat atmospheric palette wash derived from each painting's precomputed 3-stop palette (zero duplicate 4K blur decoding) with softened edges for OLED uniformity
+- **16:9 Fill (OLED)** — gap-free edge-to-edge full-screen canvas (`40pt` combined overscan) with smart `focalY` cropping (preserving faces/horizons) and an imperceptible slow Ken Burns drift (`1.02×–1.07×`), eliminating static vertical pillarbox bars completely
+- **Gallery Diptych (OLED)** — pairs two harmonious portrait paintings side-by-side filling the 16:9 screen with zero vertical pillarbox voids (automatically falls back to softened Ambient Glow for landscape works)
 - **Walnut Floater** — directional American Walnut hardwood floater frame with a recessed black shadow gap on a softly spotlighted plaster wall
-- **White Oak & Linen** — oiled Scandinavian White Oak moulding framing a woven Belgian linen mat with an 8-ply cream beveled core
-- **Brushed Brass** — slim architectural brushed satin brass rail with dark archival or ivory linen mat
+- **White Oak & Linen** — oiled Scandinavian White Oak moulding framing a woven Belgian linen mat with an OLED luminance cap and 8-ply cream beveled core
+- **Brushed Brass** — slim architectural brushed satin brass rail with dark archival or capped ivory linen mat
 - **Museum Salon Wall** — heritage European museum walls (Hunter Green, Prussian Blue, Venetian Oxblood, Warm Umber) lit by a warm overhead track spotlight
 - **Obsidian Mat** — deep OLED-friendly archival charcoal/graphite mat with subtle cotton-rag tooth and recessed window
 - **Full Screen** — pure `#000` OLED black with zero frame or mat
 
-### Switchable Liquid Glass Panels & Auto Title
-- **Bottom Deck** *(default)* — two-tier Apple TV+ Liquid Glass layout with inline circular SF Symbol actions and a floating settings capsule
-- **Wall Sidebar** — compact floating left-edge Liquid Glass gallery placard leaving the artwork unobstructed; switch freely between **Bottom Deck** and **Wall Sidebar** right from the panel
-- **Auto Title (`On` / `Off`)** — toggle whether a brief title caption automatically fades in on slide changes (press **Down** or **Select** anytime to inspect a piece)
+### Switchable Liquid Glass Panels, Look Closer & Curator's Note + QR
+- **Bottom Deck** *(default)* — two-tier Apple TV+ Liquid Glass layout with spring-elevated `56×56pt` SF Symbol actions (**Favorite**, **Look Closer**, **Study**, **Info & QR**, **Hide**, **Layout**) above a floating 3-segment settings dock (**Frame**, **Gallery**, **Auto Title**)
+- **Wall Sidebar** — compact floating left-edge Liquid Glass gallery placard respecting tvOS safe zones
+- **Look Closer** — silky `1.9×` slow 4K brushwork detail tour gliding continuously across quadrants of the high-resolution scan (inherently OLED-safe motion)
+- **Curator's Note & Send to Phone QR** — lazily fetches official museum wall descriptions and renders a scannable QR code opening the artwork's museum page on iPhone, plus a one-click **More by [Artist]** pill
+- **Auto Title (`On` / `Off`)** — moves inside the OLED pixel-shift orbit with vertical jitter, dims text luminance, and gates to room transitions at fast `1m`/`2m` paces
 
-### Curated Exhibitions & Quick Filter Bar
-Opening **Exhibitions** from either the Bottom Deck or Wall Sidebar presents a visual 1-click **Curated Exhibitions** ribbon above a floating Liquid Glass 5-pill filter capsule:
-- **5 Curated Exhibitions**: **Impressionist Light**, **Evening Nocturnes** *(Dark OLED Palette)*, **Japanese Woodblocks**, **Nordic & Dutch Seas**, and **★ Your Favorites**
-- **5 Composable Quick Filters**:
-  - **Museum** — All (4), Cleveland, National Gallery, SMK Denmark, The Met
-  - **Subject** — All, Landscapes, Seascapes, Portraits, Still Life, Cityscapes, Night
-  - **Fit** — All, Landscape *(16:9 friendly)*, Portrait
-  - **Mood** — All, Dark OLED, Warm, Cool, Airy
-  - **Pace** — 1 min, 3 min, 5 min, 15 min, 30 min, or **Stay** *(holds indefinitely with 45s Samsung OLED-style pixel orbiting)*
+### Tabbed Native tvOS Gallery Sheet (`Exhibitions` · `Filters` · `OLED Care`)
+- **Exhibitions Tab**:
+  - **5 Curated Exhibitions** with native tvOS 3D card parallax: **Impressionist Light**, **Evening Nocturnes** *(Measured Dark OLED)*, **Japanese Woodblocks**, **Nordic & Dutch Seas**, and **Your Favorites**
+  - **3 Authored Finite Museum Visits**: **Water After Dark**, **Light & Atmosphere**, and **Quiet Interiors** — ordered 8-work ~20-minute exhibitions that fade cleanly to pure black at close
+  - **One-Tap Evening Gallery** *(Measured Dark OLED + 60-min stop timer + auto-titles off)* and **Recently Viewed**
+- **Filters Tab**: Spacious tvOS tiles for **Museum**, **Subject**, **TV Fit**, **Mood**, and **Pace** (`1m / 2m / 3m / 5m`), plus **Reset All Filters**
+- **OLED Care Tab**: **Stop Timer** (`1h / 2h / 4h`), **Gallery Hours** (`Always On`, `Smart Night 7a–11p`, `Evening 5–11p`, `Daytime 8a–10p`), and **OLED Display** (`SDR / HDR` live status & alert toggle)
 
 </details>
 
 <details>
-<summary><strong>How a session works & remote controls</strong></summary>
+<summary><strong>How a session works, deep links & remote controls</strong></summary>
 
-A session starts when the app opens, launching immediately on a bundled CC0 highlight and then flowing through curated thematic rooms (6–7 works per room—e.g. Impressionism, 19th-Century Landscapes, Japanese Woodblocks, Artist Spotlights, and Archive Discovery) with smooth 2.8-second crossfades. Seen history, favorites, hidden works, frame style, exhibition & facet filters (Museum, Subject, Fit, Mood, Slide Pace), panel layout, and Auto Title preference are persisted locally in tvOS `Library/Caches`. Runtime startup, navigation, and image-load telemetry is instrumented via `expo-observe`.
+A session launches immediately on a bundled CC0 highlight and flows through curated thematic rooms (6–7 works per room) with palette-harmonious ordering, smooth 2.8-second crossfades, and local implicit personalization (gently down-weighting artists/styles you hide or quickly skip within 8 seconds). Preferences, favorites, hidden works, recently viewed history, and skip weights persist locally in tvOS `Library/Caches`. Startup, image load, display mode, and session exposure summaries are instrumented via `expo-observe`.
 
-While a session runs, the app sets `UIApplication.isIdleTimerDisabled` (through `expo-keep-awake`) to hold off the tvOS screensaver. During brief network outages, it falls back seamlessly to disk-cached and bundled starter works rather than going black.
+Deep links are supported via the `artslideshow://` scheme (`artslideshow://evening`, `artslideshow://exhibition/<id>`, `artslideshow://authored/<id>`, `artslideshow://artwork/<id>`).
 
 | Remote input | Action |
 |---|---|
 | `Right` / `Left` (or swipe) | Next / previous artwork in session history (prefetches 3 slides ahead; supports rapid browsing) |
-| `Down` / `Select` | Open the native Liquid Glass museum panel (**Bottom Deck** or **Wall Sidebar**) with **Frame**, **Exhibitions**, **Auto Title**, **Panel**, **Favorite**, **Hold**, and **Hide** controls |
-| `Back` *(while panel or Exhibitions is open)* | Step back from Exhibitions to the panel, or dismiss cleanly |
-| `Up` / Long-press `Up` | Crossfade forward / backward through the 7 museum frame styles |
-| `Play/Pause` | Hold current work (auto-resumes after 30 minutes for OLED safety) |
+| `Down` / `Select` | Open the native Liquid Glass museum panel (**Bottom Deck** or **Wall Sidebar**) |
+| `Back` *(while panel or Gallery sheet is open)* | Step back from Gallery sheet to panel, exit Look Closer, or dismiss cleanly |
+| `Up` / Long-press `Up` | Crossfade forward / backward through the 9 museum frame styles |
+| `Play/Pause` | Study current work (pauses rotation strictly up to the remaining 5-minute OLED ceiling) |
+| Long-press `Play/Pause` | Toggle **Look Closer** 4K brushwork detail tour |
 | Long-press `Select` | Favorite / unfavorite current work |
 | Long-press `Down` | Permanently hide current work and advance |
-
-A session ends after 4 hours. The screen fades to black and tvOS idle behaviour is back in control.
 
 </details>
 
 <details>
-<summary><strong>OLED burn-in</strong></summary>
+<summary><strong>OLED burn-in protection</strong></summary>
 
-A static image wears an OLED panel unevenly. The app reduces this risk and does not remove it.
+A static image wears an OLED panel unevenly. Art Slideshow layers hardware, native tvOS, and rendering protections to minimize risk (no app can eliminate OLED wear completely):
 
-- Each image is visible for one interval (default 5 minutes). When the next image is slow to load, a 10-second OLED grace deadline fades the current image to pure black so no artwork overstays. Play/Pause holds are capped at 30 minutes.
-- `UIAppSupportsHDR` is set to `false` in `app.json`, so Apple TV 4K automatically steps down to SDR while displaying art (preventing peak HDR nit blasting) and switches back to HDR/Dolby Vision when you exit.
-- Default framing uses **Ambient Glow** (a softened blurred color wash with no hard edge border), with **16:9 Fill (OLED)** (zero vertical pillarbox bars + slow Ken Burns drift), **Obsidian Mat**, dark gallery walls, and **Full Screen** also available. A subtle matte **OLED luminance ceiling** (14% daytime / 26% evening) caps peak whites across the entire stage to cut retention and give paintings a matte canvas look.
-- Every framed artwork varies scale (`88%–100%`) and horizontal placement (`±2.5%`), alternates aspect ratios across consecutive slides so vertical frame boundaries don't stack on identical pixel columns, and runs continuous **pixel-shift orbiting**—imperceptibly gliding the entire stage along a 25-point clockwise 5×5 orbit (`±18pt` / `±36px` on 4K) every 60 seconds during playback and every 45 seconds while Held/Stay, with overscan backdrops so edges never show black gaps.
-- The launch screen is black, there is no standing UI on screen (**Auto Title** can be disabled completely or fades out after 6 seconds, and the Liquid Glass panel fades completely to 0%), and a session ends after 4 hours.
+- **Strict 5-minute monotonic exposure ceiling**: Every displayed artwork gets a single monotonic 5-minute deadline when first shown. Study/Hold toggles, frame switches, and failed-load retries cannot extend it; single-work collections park pure black at expiry.
+- **Native Swift blanking watchdog (`modules/tv-display-mode`)**: Arms a monotonic native timer on tvOS that covers the key window in pure `#000` above all modals and releases `UIApplication.isIdleTimerDisabled` if JS ever stalls or when the app resigns active/backgrounds.
+- **Automatic SDR forcing + live HDR output detection**: Sets `UIAppSupportsHDR: false` in `app.json` so Apple TV 4K steps down to SDR on launch (and restores HDR on exit). `TvDisplayModeModule` observes `AVDisplayManager` mode switches and `UIScreen.currentEDRHeadroom`; if Apple TV still outputs HDR (e.g. Match Dynamic Range is Off), an OLED-safe subdued **HDR Output Detected** alert appears with continuous drift and a 75-second idle auto-blank timeout.
+- **Thermal protection**: Monitors `ProcessInfo.thermalState`, cutting prefetch and simplifying motion at `.serious` and parking pure black at `.critical`.
+- **Pixel-measured adaptive dimming & twilight ramp**: Uses offline-measured `luma` and `lumaP95` per painting to apply up to +15% extra matte dimming on bright/white-paper works on top of a smooth twilight luminance ramp (`14%` daytime → `26%` night), plus a dedicated luminance cap on bright cream mats.
+- **Gap-free motion, anti-stacking & orbiting**: **16:9 Fill (OLED)** and **Gallery Diptych (OLED)** eliminate static vertical pillarbox bars. All framed modes vary scale/offset (widened when Orientation is locked), anchor vignettes to each slide's jittered artwork rect, alternate aspect ratios across room boundaries, and run continuous `±18pt` (`±36px` on 4K) 25-point pixel-shift orbiting (including the auto-caption).
+- **Zero standing UI & scheduled shutdown**: Auto-captions fade out after 6 seconds (and gate to room changes at `1m`/`2m`), modals enforce a 15s idle + 60s hard ceiling, and **Stop Timer** (`1h / 2h / 4h`) + **Gallery Hours** fade to pure black and return control to tvOS sleep.
 
-Also do these on the TV and the Apple TV:
-
-- Lower the brightness in the TV's picture settings for the Apple TV's HDMI input.
-- Turn on the TV's own pixel shift and panel care features if it has them.
+Also recommended on your TV & Apple TV:
+- Enable **Apple TV Settings → Video and Audio → Match Content → Match Dynamic Range: On** (or set Format to **4K SDR**).
+- Lower SDR OLED pixel brightness for the Apple TV HDMI input and keep your TV's built-in Pixel Shift / Panel Care enabled.
 - Do not set the Apple TV screensaver or sleep timer to Never.
 
 </details>
