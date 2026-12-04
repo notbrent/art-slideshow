@@ -8,7 +8,7 @@ import { FILL_KEN_BURNS_PAN_PT, FILL_OVERSCAN_PT, PIXEL_SHIFT_OVERSCAN_PT } from
 import type { Shown } from './sessionController';
 
 const FRAME_CROSSFADE_MS = 420;
-const FRAME_READY_FALLBACK_MS = 220;
+const DIPTYCH_COMPANION_TIMEOUT_MS = 6000;
 
 const PAPER_GRAIN = require('../assets/textures/paper-grain.png');
 const LINEN_WEAVE = require('../assets/textures/linen-weave.png');
@@ -271,10 +271,12 @@ function FillScreenCanvas({
  */
 function LookCloserCanvas({
   source,
+  reducedEffects,
   onReady,
   onError,
 }: {
   source: string | number;
+  reducedEffects?: boolean;
   onReady: () => void;
   onError: (message?: string) => void;
 }) {
@@ -283,6 +285,12 @@ function LookCloserCanvas({
   const sc = useRef(new Animated.Value(1.88)).current;
 
   useEffect(() => {
+    if (reducedEffects) {
+      tx.setValue(0);
+      ty.setValue(0);
+      sc.setValue(1.5);
+      return;
+    }
     const glide = (toX: number, toY: number, toScale: number, duration: number) =>
       Animated.parallel([
         Animated.timing(tx, { toValue: toX, duration, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
@@ -493,6 +501,129 @@ type FrameLayerProps = {
   onError: (message?: string) => void;
 };
 
+/**
+ * Renders a 2-up portrait Gallery Diptych, waiting for BOTH images (up to 6s) before
+ * announcing readiness, and falling back cleanly to a single centered frame if the companion fails.
+ */
+function DiptychCanvas({
+  primarySource,
+  companionSource,
+  layout,
+  eveningScrimOpacity,
+  onReady,
+  onError,
+}: {
+  primarySource: string | number;
+  companionSource: string | number;
+  layout: Extract<ArtworkLayout, { kind: 'diptych' }>;
+  eveningScrimOpacity: number;
+  onReady: () => void;
+  onError: (message?: string) => void;
+}) {
+  const [companionFailed, setCompanionFailed] = useState(false);
+  const primaryReadyRef = useRef(false);
+  const companionReadyRef = useRef(false);
+  const notifiedRef = useRef(false);
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
+
+  const notifyIfReady = useCallback(() => {
+    if (notifiedRef.current) return;
+    if (primaryReadyRef.current && companionReadyRef.current) {
+      notifiedRef.current = true;
+      onReadyRef.current();
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (primaryReadyRef.current && !companionReadyRef.current) {
+        setCompanionFailed(true);
+        companionReadyRef.current = true;
+        notifyIfReady();
+      }
+    }, DIPTYCH_COMPANION_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [notifyIfReady]);
+
+  const { style, leftRect, rightRect, vignetteOffset } = layout;
+  const singleRect = {
+    left: (leftRect.left + rightRect.left + rightRect.width - leftRect.width) / 2,
+    top: leftRect.top,
+    width: leftRect.width,
+    height: leftRect.height,
+  };
+
+  return (
+    <View style={StyleSheet.absoluteFill}>
+      <View
+        pointerEvents="none"
+        style={[styles.overscanBackdrop, { backgroundColor: style.wallColor ?? '#18191b' }]}
+      >
+        <SurfaceTexture
+          style={style}
+          eveningScrimOpacity={eveningScrimOpacity}
+          vignetteOffset={vignetteOffset}
+        />
+      </View>
+      <View
+        style={[
+          styles.positioned,
+          companionFailed ? singleRect : leftRect,
+          { boxShadow: '0px 26px 64px rgba(0, 0, 0, 0.78), 0px 8px 20px rgba(0, 0, 0, 0.48)' },
+        ]}
+      >
+        <View
+          style={[
+            StyleSheet.absoluteFill,
+            styles.clipped,
+            { backgroundColor: '#111', borderWidth: 1, borderColor: style.cutLineColor },
+          ]}
+        >
+          <SafeArtworkImage
+            source={primarySource}
+            onReady={() => {
+              primaryReadyRef.current = true;
+              notifyIfReady();
+            }}
+            onError={onError}
+          />
+        </View>
+      </View>
+      {!companionFailed && (
+        <View
+          style={[
+            styles.positioned,
+            rightRect,
+            { boxShadow: '0px 26px 64px rgba(0, 0, 0, 0.78), 0px 8px 20px rgba(0, 0, 0, 0.48)' },
+          ]}
+        >
+          <View
+            style={[
+              StyleSheet.absoluteFill,
+              styles.clipped,
+              { backgroundColor: '#111', borderWidth: 1, borderColor: style.cutLineColor },
+            ]}
+          >
+            <SafeArtworkImage
+              source={companionSource}
+              onReady={() => {
+                companionReadyRef.current = true;
+                notifyIfReady();
+              }}
+              onError={() => {
+                setCompanionFailed(true);
+                companionReadyRef.current = true;
+                notifyIfReady();
+              }}
+            />
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+
 function FramedArtworkLayer({
   entry,
   companion,
@@ -505,7 +636,14 @@ function FramedArtworkLayer({
   onError,
 }: FrameLayerProps) {
   if (lookCloser) {
-    return <LookCloserCanvas source={source} onReady={onReady} onError={onError} />;
+    return (
+      <LookCloserCanvas
+        source={source}
+        reducedEffects={reducedEffects}
+        onReady={onReady}
+        onError={onError}
+      />
+    );
   }
 
   const image = <SafeArtworkImage source={source} onReady={onReady} onError={onError} />;
@@ -532,55 +670,16 @@ function FramedArtworkLayer({
   }
 
   if (layout.kind === 'diptych') {
-    const { style, leftRect, rightRect, vignetteOffset } = layout;
     const companionSource = companion?.localSource ?? companion?.url ?? source;
     return (
-      <View style={StyleSheet.absoluteFill}>
-        <View
-          pointerEvents="none"
-          style={[styles.overscanBackdrop, { backgroundColor: style.wallColor ?? '#18191b' }]}
-        >
-          <SurfaceTexture
-            style={style}
-            eveningScrimOpacity={eveningScrimOpacity}
-            vignetteOffset={vignetteOffset}
-          />
-        </View>
-        <View
-          style={[
-            styles.positioned,
-            leftRect,
-            { boxShadow: '0px 26px 64px rgba(0, 0, 0, 0.78), 0px 8px 20px rgba(0, 0, 0, 0.48)' },
-          ]}
-        >
-          <View
-            style={[
-              StyleSheet.absoluteFill,
-              styles.clipped,
-              { backgroundColor: '#111', borderWidth: 1, borderColor: style.cutLineColor },
-            ]}
-          >
-            {image}
-          </View>
-        </View>
-        <View
-          style={[
-            styles.positioned,
-            rightRect,
-            { boxShadow: '0px 26px 64px rgba(0, 0, 0, 0.78), 0px 8px 20px rgba(0, 0, 0, 0.48)' },
-          ]}
-        >
-          <View
-            style={[
-              StyleSheet.absoluteFill,
-              styles.clipped,
-              { backgroundColor: '#111', borderWidth: 1, borderColor: style.cutLineColor },
-            ]}
-          >
-            <SafeArtworkImage source={companionSource} onReady={() => {}} onError={() => {}} />
-          </View>
-        </View>
-      </View>
+      <DiptychCanvas
+        primarySource={source}
+        companionSource={companionSource}
+        layout={layout}
+        eveningScrimOpacity={eveningScrimOpacity}
+        onReady={onReady}
+        onError={onError}
+      />
     );
   }
 
@@ -860,7 +959,6 @@ export function FramedArtwork({
   const readyLayersRef = useRef<Set<number>>(new Set());
   const fadingLayersRef = useRef<Set<number>>(new Set());
   const notifiedParentRef = useRef(false);
-  const fallbackTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const onDisplayRef = useRef(onDisplay);
   onDisplayRef.current = onDisplay;
   const onErrorRef = useRef(onError);
@@ -869,7 +967,6 @@ export function FramedArtwork({
   const startLayerFadeIn = useCallback((layerId: number, opacity: Animated.Value) => {
     if (fadingLayersRef.current.has(layerId)) return;
     fadingLayersRef.current.add(layerId);
-    clearTimeout(fallbackTimerRef.current);
 
     Animated.timing(opacity, {
       toValue: 1,
@@ -903,22 +1000,10 @@ export function FramedArtwork({
       }
       base.opacity.stopAnimation();
       base.opacity.setValue(1);
+      // Keep the ready base solidly visible until the replacement layer explicitly fires onReady!
       return [base, { id: newId, layout, opacity: newOpacity }];
     });
-
-    clearTimeout(fallbackTimerRef.current);
-    fallbackTimerRef.current = setTimeout(() => {
-      if (activeLayerIdRef.current === newId) {
-        startLayerFadeIn(newId, newOpacity);
-      }
-    }, FRAME_READY_FALLBACK_MS);
-  }, [layout, startLayerFadeIn]);
-
-  useEffect(() => {
-    return () => {
-      clearTimeout(fallbackTimerRef.current);
-    };
-  }, []);
+  }, [layout]);
 
   const handleLayerReady = useCallback(
     (layerId: number, opacity: Animated.Value) => {
@@ -938,6 +1023,9 @@ export function FramedArtwork({
     (layerId: number, message?: string) => {
       if (!notifiedParentRef.current && layerId === activeLayerIdRef.current) {
         onErrorRef.current(requestId, message);
+      } else if (layerId > 0) {
+        // Discard a failed replacement frame-switch layer so the previously rendered image stays intact.
+        setLayers((prev) => (prev.length > 1 ? prev.filter((l) => l.id !== layerId) : prev));
       }
     },
     [requestId]

@@ -667,16 +667,26 @@ export class GalleryCurator {
     this.queue = this.queue.filter((item) => item.entry.id !== id);
   }
 
+  isHidden(id: string): boolean {
+    return this.hiddenIds.has(id);
+  }
+
   /**
    * Finds a harmonious companion portrait painting for 2-up Gallery Diptych mode
    * so portrait pairs fill the 16:9 OLED canvas cleanly with zero vertical pillarbox bars.
+   * Excludes `excludeIds` (e.g. previous slide's primary/companion) to prevent 2-portrait pools
+   * from swapping sides indefinitely past the 5-minute OLED exposure ceiling.
    */
-  pickCompanionPortrait(primary: CatalogueEntry): CatalogueEntry | undefined {
+  pickCompanionPortrait(
+    primary: CatalogueEntry,
+    excludeIds?: ReadonlySet<string>
+  ): CatalogueEntry | undefined {
     if (primary.height <= primary.width * 1.02) return undefined;
     const candidates = this.catalogue.filter(
       (e) =>
         e.id !== primary.id &&
         !this.hiddenIds.has(e.id) &&
+        !(excludeIds?.has(e.id)) &&
         e.height > e.width * 1.02 &&
         matchesGalleryFilters(e, this.galleryFilters, this.favoriteIds, this.collectionFilter)
     );

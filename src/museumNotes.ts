@@ -23,8 +23,9 @@ function cleanText(raw: unknown, maxLen = 280): string | undefined {
 }
 
 /**
- * Lazily fetches official curator wall notes when the viewer opens the placard/info card,
- * keeping `assets/catalogue.json` compact while adding authentic museum context on demand.
+ * Lazily fetches official curator wall notes when the viewer opens the placard/info card.
+ * Only caches successful responses (or NGA's deterministic metadata); aborted or transient
+ * network failures remain retryable on the next open.
  */
 export async function fetchMuseumCuratorNote(
   entry: CatalogueEntry,
@@ -34,13 +35,26 @@ export async function fetchMuseumCuratorNote(
   if (cached) return cached;
 
   const webUrl = getMuseumWebUrl(entry);
-  const fallbackSummary = [entry.technique, entry.style, entry.date].filter(Boolean).join(' · ');
+  const fallbackSummary =
+    [entry.technique, entry.style, entry.date].filter(Boolean).join(' · ') ||
+    'Public domain museum masterpiece';
+
+  if (entry.source === 'nga') {
+    const note: MuseumCuratorNote = { summary: fallbackSummary, webUrl };
+    noteCache.set(entry.id, note);
+    return note;
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  const onParentAbort = () => controller.abort();
+  signal?.addEventListener('abort', onParentAbort, { once: true });
 
   try {
     if (entry.source === 'cleveland') {
       const res = await fetch(
         `https://openaccess-api.clevelandart.org/api/artworks/${encodeURIComponent(entry.id)}`,
-        { signal }
+        { signal: controller.signal }
       );
       if (res.ok) {
         const json = (await res.json()) as { data?: Record<string, unknown> };
@@ -63,7 +77,7 @@ export async function fetchMuseumCuratorNote(
       const objectId = entry.id.replace(/^met:/, '');
       const res = await fetch(
         `https://collectionapi.metmuseum.org/public/collection/v1/objects/${encodeURIComponent(objectId)}`,
-        { signal }
+        { signal: controller.signal }
       );
       if (res.ok) {
         const d = (await res.json()) as Record<string, unknown>;
@@ -85,7 +99,7 @@ export async function fetchMuseumCuratorNote(
       const inv = entry.id.replace(/^smk:/, '');
       const res = await fetch(
         `https://api.smk.dk/api/v1/art/?object_number=${encodeURIComponent(inv)}`,
-        { signal }
+        { signal: controller.signal }
       );
       if (res.ok) {
         const json = (await res.json()) as { items?: Record<string, unknown>[] };
@@ -101,13 +115,14 @@ export async function fetchMuseumCuratorNote(
       }
     }
   } catch {
-    // Graceful offline / timeout fallback
+    // Do NOT cache transient failures or aborts so the viewer can retry on next open.
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener('abort', onParentAbort);
   }
 
-  const fallback: MuseumCuratorNote = {
-    summary: fallbackSummary || 'Public domain museum masterpiece',
+  return {
+    summary: fallbackSummary,
     webUrl,
   };
-  noteCache.set(entry.id, fallback);
-  return fallback;
 }

@@ -706,7 +706,6 @@ export function ExhibitionsOverlay({
                   description="Cleveland, NGA, SMK Denmark, or The Met"
                   active={filters.museum !== 'all'}
                   focusable={visible}
-                  preferredFocus={visible && activeTab === 'filters'}
                   onPress={onCycleMuseum}
                   onFocus={() => handleFocus('Press Select to cycle museum collections')}
                 />
@@ -785,7 +784,6 @@ export function ExhibitionsOverlay({
                   description="Fades cleanly to pure black and releases tvOS sleep timer"
                   active={sessionDuration !== '2h'}
                   focusable={visible}
-                  preferredFocus={visible && activeTab === 'oled'}
                   onPress={onCycleSessionDuration}
                   onFocus={() => handleFocus('Press Select to choose 1 hour, 2 hours, or 4 hours')}
                 />

@@ -54,6 +54,8 @@ export type SessionConfig = {
   maxFailures: number;
   /** Strict monotonic per-artwork OLED exposure cap (defaults to 5 minutes). */
   maxExposureMs?: number;
+  /** Explicit startup interval override (e.g. `EXPO_PUBLIC_INTERVAL_SECONDS`) taking precedence over stored pace. */
+  overrideIntervalMs?: number;
   /** @deprecated Kept for backwards compatibility with older callers/tests; clamped to `maxExposureMs`. */
   maxHoldMs?: number;
 };
@@ -73,11 +75,13 @@ export type SessionEffects = {
   onEndedChange: (ended: boolean) => void;
   onHoldChange?: (held: boolean) => void;
   onArtworkDisplayed?: (entry: CatalogueEntry, roomTitle: string) => void;
+  /** Fires whenever an authored finite exhibition starts or clears (null). */
+  onAuthoredShowChange?: (title: string | null) => void;
   /** Fires when a finite authored exhibition reaches its natural end (before fading to black). */
   onAuthoredShowFinished?: (title: string) => void;
   /** Fires when a fresh presentation arms or disarms the native tvOS Swift blanking watchdog. */
   onExposureArmed?: (generation: number, ttlMs: number) => void;
-  onExposureDisarmed?: (keepBlankCover: boolean) => void;
+  onExposureDisarmed?: (generation: number, keepBlankCover: boolean) => void;
   /** Fires `true` when a manual slide change is noticeably waiting on the network, `false` once resolved. */
   onLoadingSlowChange?: (loading: boolean) => void;
   /** Fires when an artwork fails to load or times out (for telemetry / diagnostics). */
@@ -120,14 +124,14 @@ const MAX_CACHED_FALLBACKS = 40;
  * Deterministic two-slot crossfade state machine for an OLED-safe Apple TV art gallery.
  *
  * Key guarantees:
- * - **Strict 5-minute monotonic exposure governor**: Every displayed artwork gets a single
- *   `exposureDeadlineAt = now + maxExposureMs` when it first becomes visible. Hold/Study toggles,
- *   frame-mode changes, load retries, and repeat requests for the same work NEVER extend that
- *   deadline. At `exposureDeadlineAt + crossfadeLoadGraceMs`, `current` unconditionally fades to
- *   pure black, and a native tvOS Swift watchdog enforces the same deadline even if JS stalls.
- * - **Finite authored exhibitions**: Supports curated finite sequences that play in exact order,
- *   skip unavailable works, and fade cleanly to pure black when complete.
- * - **Background safety**: Explicitly releases `keepAwake` and disarms the watchdog on backgrounding.
+ * - **Strict 5-minute monotonic exposure governor**: Every displayed artwork (including Diptych
+ *   companions) gets a single `exposureDeadlineAt = now + maxExposureMs` when first shown.
+ *   Overlapping presentations of the same work, Hold/Study toggles, frame changes, and load retries
+ *   NEVER grant a fresh budget without first clearing to pure black.
+ * - **Native watchdog coherence**: Disarms the native Swift watchdog whenever `current` clears to
+ *   pure black during slow loads (so offline fallback can run), and handles native watchdog blanking
+ *   without flashing the expired artwork back during teardown.
+ * - **Finite authored exhibitions**: Plays exact order, skips unavailable works, fades to black.
  */
 export class SessionController {
   private readonly curator: GalleryCurator;
@@ -145,11 +149,12 @@ export class SessionController {
   private lastFrameStyleId: string | undefined;
   private failures = 0;
   private held = false;
+  private suspendedForAlert = false;
   private favoriteIdsSet: Set<string>;
   private prefetchLimit = 3;
 
-  /** Monotonic exposure tracking for the currently visible artwork. */
-  private currentExposureEntryId: string | null = null;
+  /** Monotonic exposure tracking for all currently visible artwork IDs (primary + optional companion). */
+  private currentExposureEntryIds: Set<string> = new Set();
   private currentExposureDeadlineAt = 0;
 
   /** Active finite authored exhibition queue (when running an authored show). */
@@ -198,15 +203,19 @@ export class SessionController {
       MAX_ARTWORK_EXPOSURE_MS,
       config.maxExposureMs ?? MAX_ARTWORK_EXPOSURE_MS
     );
+    const paceMs = options.initialGalleryFilters
+      ? SLIDE_PACE_MS[options.initialGalleryFilters.pace]
+      : config.intervalMs;
+    const effectiveInterval =
+      config.overrideIntervalMs !== undefined
+        ? Math.min(config.overrideIntervalMs, maxExposureMs)
+        : Math.min(paceMs, maxExposureMs);
+
     this.config = {
       ...config,
       maxExposureMs,
-      intervalMs: Math.min(config.intervalMs, maxExposureMs),
+      intervalMs: effectiveInterval,
     };
-    if (options.initialGalleryFilters) {
-      const paceMs = SLIDE_PACE_MS[options.initialGalleryFilters.pace];
-      this.config.intervalMs = Math.min(paceMs, maxExposureMs);
-    }
     this.fx = effects;
     this.frameMode = options.initialFrameMode ?? 'ambient-glow';
   }
@@ -260,10 +269,6 @@ export class SessionController {
     return this.current;
   }
 
-  /**
-   * Returns the artwork currently visible (or actively fading in during a crossfade),
-   * so placards and actions like Favorite target the piece the viewer is looking at.
-   */
   getDisplayed(): Shown | null {
     if (this.state === 'crossfading' && this.incoming) {
       return this.incoming;
@@ -291,6 +296,50 @@ export class SessionController {
     this.curator.updatePenalties(artistPenalties, stylePenalties);
   }
 
+  /**
+   * Suspends automatic slide advancement while a blocking alert (such as the HDR Output Warning)
+   * is displayed so paintings don't cycle/arm watchdogs underneath the alert.
+   */
+  setSuspendedForAlert(suspended: boolean): void {
+    if (this.suspendedForAlert === suspended) return;
+    this.suspendedForAlert = suspended;
+    if (suspended) {
+      this.fx.clearTimeout(this.stepTimer);
+      this.stepTimer = undefined;
+      this.disarmNativeWatchdog(false);
+    } else if (this.state === 'showing' && this.current) {
+      this.beginExposureWindow(this.sessionId, this.current, /* isFreshFromBlack */ false);
+      this.armDisplayTimer(this.sessionId, this.current.requestId);
+    }
+  }
+
+  /**
+   * Handles a native Swift watchdog blank event without flashing the expired artwork back on screen.
+   * Ignores stale generations from already-superseded presentations.
+   */
+  handleNativeWatchdogBlanked(generation: number): boolean {
+    if (generation < this.exposureGeneration || this.state === 'idle') {
+      return false;
+    }
+    this.clearAllTimers();
+    this.setAuthoredShow(null);
+    this.sessionId += 1;
+    this.fadeId += 1;
+    this.state = 'idle';
+    this.clearExposureTracking();
+    this.setLoadingSlow(false);
+    this.setHeld(false);
+    this.current = null;
+    this.incoming = null;
+    this.fx.snapOpacities(false);
+    this.emitSlots();
+    this.fx.onEndedChange(true);
+    this.fx.setKeepAwake(false);
+    // Slots are now empty & pure black, so removing the native cover cannot flash the expired work.
+    this.disarmNativeWatchdog(false);
+    return true;
+  }
+
   restartIfEnded(): void {
     if (this.state === 'idle') {
       this.start();
@@ -299,20 +348,24 @@ export class SessionController {
 
   /** Starts a finite, ordered authored museum exhibition that fades cleanly to black at close. */
   startAuthoredExhibition(exhibition: AuthoredExhibition): boolean {
-    if (exhibition.items.length === 0) return false;
-    this.authoredShow = {
+    const allowedItems = exhibition.items.filter((i) => !this.curator.isHidden(i.entry.id));
+    if (allowedItems.length === 0) return false;
+    this.setAuthoredShow({
       title: exhibition.title,
-      items: [...exhibition.items],
+      items: allowedItems,
       cursor: 0,
       slideDurationMs: Math.min(exhibition.slideDurationMs, this.getMaxExposureMs()),
-    };
+    });
     this.start(/* preserveAuthoredShow */ true);
     return true;
   }
 
-  /** Jumps directly to a specific artwork (e.g., from Recently Viewed or Top Shelf deep link). */
-  jumpToEntry(entry: CatalogueEntry, roomTitle = 'Recently Viewed'): void {
-    this.authoredShow = null;
+  /** Jumps directly to a specific artwork (rejecting hidden entries). */
+  jumpToEntry(entry: CatalogueEntry, roomTitle = 'Recently Viewed'): boolean {
+    if (this.curator.isHidden(entry.id)) {
+      return false;
+    }
+    this.setAuthoredShow(null);
     if (this.state === 'idle' || this.state === 'paused') {
       this.clearAllTimers();
       this.sessionId += 1;
@@ -321,6 +374,7 @@ export class SessionController {
       this.failures = 0;
       this.current = null;
       this.incoming = null;
+      this.clearExposureTracking();
       this.history = [];
       this.historyIndex = -1;
       this.sessionStartedAt = this.fx.now();
@@ -328,7 +382,7 @@ export class SessionController {
       this.fx.setKeepAwake(true);
       this.armSessionTimer(currentSession, this.config.sessionMs);
       this.loadItem(currentSession, { entry, roomTitle }, /* recordHistory */ true, /* manual */ true);
-      return;
+      return true;
     }
     const currentSession = this.sessionId;
     this.setHeld(false);
@@ -336,20 +390,20 @@ export class SessionController {
     this.promoteIncomingIfCrossfading();
     this.pendingManualTransition = true;
     this.loadItem(currentSession, { entry, roomTitle }, /* recordHistory */ true, /* manual */ true);
+    return true;
   }
 
   start(preserveAuthoredShow = false): void {
     this.clearAllTimers();
     if (!preserveAuthoredShow) {
-      this.authoredShow = null;
+      this.setAuthoredShow(null);
     }
     this.sessionId += 1;
     this.fadeId += 1;
     const currentSession = this.sessionId;
     this.failures = 0;
     this.offlineFallbackNotified = false;
-    this.currentExposureEntryId = null;
-    this.currentExposureDeadlineAt = 0;
+    this.clearExposureTracking();
     this.setLoadingSlow(false);
     this.setHeld(false);
     this.current = null;
@@ -366,7 +420,7 @@ export class SessionController {
       this.emitSlots();
       this.fx.onEndedChange(true);
       this.fx.setKeepAwake(false);
-      this.fx.onExposureDisarmed?.(false);
+      this.disarmNativeWatchdog(false);
       return;
     }
 
@@ -379,22 +433,27 @@ export class SessionController {
 
   end(): void {
     if (this.state === 'idle') return;
+    // If ending mid-crossfade, promote incoming so fading out does not snap back to the older painting.
+    if (this.state === 'crossfading' && this.incoming) {
+      this.current = this.incoming;
+      this.incoming = null;
+      this.fx.snapOpacities(true);
+    }
     this.clearAllTimers();
-    this.authoredShow = null;
+    this.setAuthoredShow(null);
     this.sessionId += 1;
     this.fadeId += 1;
     const endedSession = this.sessionId;
     const activeFade = this.fadeId;
     this.state = 'idle';
-    this.currentExposureEntryId = null;
-    this.currentExposureDeadlineAt = 0;
+    this.clearExposureTracking();
     this.setLoadingSlow(false);
     this.setHeld(false);
     this.incoming = null;
     this.emitSlots();
     this.fx.onEndedChange(true);
     this.fx.setKeepAwake(false);
-    this.fx.onExposureDisarmed?.(false);
+    this.disarmNativeWatchdog(false);
 
     if (!this.current) {
       this.fx.snapOpacities(false);
@@ -412,7 +471,6 @@ export class SessionController {
       }
     };
 
-    // Hard deadline guarantees unmount to pure black even if the native fade callback is dropped.
     this.endWatchdogTimer = this.fx.setTimeout(finalize, this.config.fadeMs + 1000);
     this.fx.fadeCurrentOut(() => finalize());
   }
@@ -421,7 +479,7 @@ export class SessionController {
     if (this.state === 'idle' || this.state === 'paused') return;
     const currentSession = this.sessionId;
 
-    // Initial load into `current` (from black)
+    // Initial load into `current` (from pure black)
     if (this.state === 'loading' && this.current?.requestId === reqId && !this.incoming) {
       this.clearStepTimers();
       this.setLoadingSlow(false);
@@ -433,11 +491,14 @@ export class SessionController {
       this.pendingManualTransition = false;
       this.state = 'showing';
       this.recordCached(this.current.entry, this.current.roomTitle);
-      this.beginExposureWindow(currentSession, this.current.entry.id);
       this.fx.onArtworkDisplayed?.(this.current.entry, this.current.roomTitle);
       this.fx.fadeCurrentIn();
       this.prefetchUpcoming();
-      this.armDisplayTimer(currentSession, reqId);
+      if (!this.suspendedForAlert) {
+        if (this.beginExposureWindow(currentSession, this.current, /* isFreshFromBlack */ true)) {
+          this.armDisplayTimer(currentSession, reqId);
+        }
+      }
       return;
     }
 
@@ -454,17 +515,19 @@ export class SessionController {
       this.fx.onArtworkDisplayed?.(this.incoming.entry, this.incoming.roomTitle);
 
       if (!this.current) {
-        // `current` already faded to black while `incoming` was loading -> promote and fade in cleanly.
         this.pendingManualTransition = false;
         this.current = this.incoming;
         this.incoming = null;
         this.state = 'showing';
         this.emitSlots();
         this.fx.snapOpacities(false);
-        this.beginExposureWindow(currentSession, this.current.entry.id);
         this.fx.fadeCurrentIn();
         this.prefetchUpcoming();
-        this.armDisplayTimer(currentSession, this.current.requestId);
+        if (!this.suspendedForAlert) {
+          if (this.beginExposureWindow(currentSession, this.current, /* isFreshFromBlack */ true)) {
+            this.armDisplayTimer(currentSession, this.current.requestId);
+          }
+        }
         return;
       }
 
@@ -484,7 +547,6 @@ export class SessionController {
     this.handleLoadFailure(this.sessionId, reqId, 'error', message);
   }
 
-  /** Advance to the next artwork (Right button / swipe or automatic timer). */
   next(manual = true): void {
     if (this.state === 'idle' || this.state === 'paused') return;
     const currentSession = this.sessionId;
@@ -494,7 +556,6 @@ export class SessionController {
     this.promoteIncomingIfCrossfading();
     this.pendingManualTransition = manual;
 
-    // If browsing history, step forward in history; otherwise pull next curated/authored work.
     if (this.historyIndex < this.history.length - 1) {
       this.historyIndex += 1;
       this.loadItem(currentSession, this.history[this.historyIndex], /* recordHistory */ false, manual);
@@ -511,11 +572,11 @@ export class SessionController {
     }
 
     // Single-work collection guardrail: if an automatic deadline triggered and the only available work
-    // is the exact same artwork whose exposure window has expired, park black instead of looping it!
+    // overlaps the already-visible expired artwork, park black instead of looping it!
     if (
       !manual &&
       this.current &&
-      item.entry.id === this.current.entry.id &&
+      this.currentExposureEntryIds.has(item.entry.id) &&
       this.currentExposureDeadlineAt > 0 &&
       this.fx.now() >= this.currentExposureDeadlineAt - 1000
     ) {
@@ -526,7 +587,6 @@ export class SessionController {
     this.loadItem(currentSession, item, /* recordHistory */ true, manual);
   }
 
-  /** Return to the previous artwork in session history (Left button / swipe). */
   previous(): boolean {
     if (this.state === 'idle' || this.state === 'paused') return false;
     this.promoteIncomingIfCrossfading();
@@ -558,18 +618,25 @@ export class SessionController {
     return true;
   }
 
-  /** Backward-compatible alias for `next()`. */
   skip(): void {
     this.next();
   }
 
   /**
    * Toggles Play/Pause Study Hold on the current artwork.
-   * Uses ONLY the remaining monotonic 5-minute OLED exposure budget — retoggling Hold
-   * never extends an artwork past `currentExposureDeadlineAt`.
+   * Uses ONLY the remaining monotonic 5-minute OLED exposure budget, and never clears
+   * load-timeout / retry timers when `state !== 'showing'`.
    */
   toggleHold(): boolean {
-    if (this.state === 'idle' || this.state === 'paused') return false;
+    if (
+      this.state === 'idle' ||
+      this.state === 'paused' ||
+      this.state === 'fading_out' ||
+      !this.current ||
+      this.currentExposureDeadlineAt <= 0
+    ) {
+      return false;
+    }
     if (this.held) {
       this.setHeld(false);
       if (this.state === 'showing' && this.current) {
@@ -580,19 +647,18 @@ export class SessionController {
 
     const remaining = this.getRemainingExposureMs();
     if (remaining <= 1000) {
-      // Exposure budget exhausted — advance cleanly instead of extending static dwell.
       this.next(/* manual */ false);
       return false;
     }
 
     this.setHeld(true);
-    this.fx.clearTimeout(this.stepTimer);
-    this.stepTimer = undefined;
-    // `exposureTimer` remains armed at `currentExposureDeadlineAt` and will auto-advance when budget ends.
+    if (this.state === 'showing') {
+      this.fx.clearTimeout(this.stepTimer);
+      this.stepTimer = undefined;
+    }
     return true;
   }
 
-  /** Live-updates the frame mode and immediately re-lays out the visible artwork (preserving exposure deadline!). */
   setFrameMode(mode: FrameMode): void {
     this.frameMode = mode;
     if (this.current) {
@@ -605,11 +671,15 @@ export class SessionController {
         companion,
         layout: this.buildLayout(this.current.entry, companion),
       };
+      if (companion) {
+        this.currentExposureEntryIds.add(companion.id);
+      }
     }
     if (this.incoming) {
       const companion =
         mode === 'diptych'
-          ? (this.incoming.companion ?? this.curator.pickCompanionPortrait(this.incoming.entry))
+          ? (this.incoming.companion ??
+            this.curator.pickCompanionPortrait(this.incoming.entry, this.currentExposureEntryIds))
           : undefined;
       this.incoming = {
         ...this.incoming,
@@ -620,9 +690,8 @@ export class SessionController {
     this.emitSlots();
   }
 
-  /** Updates the active collection filter and immediately advances if the current piece does not match. */
   setCollectionFilter(filter: CollectionFilter): number {
-    this.authoredShow = null;
+    this.setAuthoredShow(null);
     this.curator.setCollectionFilter(filter);
     const matchingCount = this.curator.countMatching(filter);
     const displayed = this.getDisplayed();
@@ -639,9 +708,8 @@ export class SessionController {
     return matchingCount;
   }
 
-  /** Updates multi-museum Exhibitions, facet filters, and slide pace live. */
   setGalleryFilters(filters: GalleryFilters): number {
-    this.authoredShow = null;
+    this.setAuthoredShow(null);
     this.curator.setGalleryFilters(filters);
     this.applySlidePace(filters.pace);
     const matchingCount = this.curator.countMatching(this.curator.getCollectionFilter(), filters);
@@ -677,14 +745,20 @@ export class SessionController {
     this.curator.setFavorite(id, isFavorite);
   }
 
-  /** Permanently hides the current work from future playback and advances to the next artwork. */
+  /** Permanently hides the current work from future playback and advances without skipping history entries. */
   hideCurrent(): string | null {
     this.promoteIncomingIfCrossfading();
     const target = this.current?.entry.id ?? null;
     if (!target) return null;
     this.curator.hide(target);
+
+    // Count how many removed items sit at or before `historyIndex` so `historyIndex` stays aligned.
+    let removedAtOrBefore = 0;
+    for (let i = 0; i <= this.historyIndex && i < this.history.length; i++) {
+      if (this.history[i].entry.id === target) removedAtOrBefore += 1;
+    }
     this.history = this.history.filter((h) => h.entry.id !== target);
-    this.historyIndex = Math.min(this.historyIndex, this.history.length - 1);
+    this.historyIndex = Math.max(-1, Math.min(this.historyIndex - removedAtOrBefore, this.history.length - 1));
     this.pendingHistoryAppend = false;
     this.cachedFallbacks = this.cachedFallbacks.filter((c) => c.entry.id !== target);
     if (this.state !== 'idle' && this.state !== 'paused') {
@@ -700,15 +774,14 @@ export class SessionController {
       this.sessionId += 1;
       this.fadeId += 1;
       this.state = 'paused';
-      this.currentExposureEntryId = null;
-      this.currentExposureDeadlineAt = 0;
+      this.clearExposureTracking();
       this.setLoadingSlow(false);
       this.setHeld(false);
       this.current = null;
       this.incoming = null;
       this.fx.snapOpacities(false);
       this.fx.setKeepAwake(false);
-      this.fx.onExposureDisarmed?.(false);
+      this.disarmNativeWatchdog(false);
       this.emitSlots();
       return;
     }
@@ -741,12 +814,32 @@ export class SessionController {
     this.sessionId += 1;
     this.fadeId += 1;
     this.state = 'idle';
-    this.currentExposureEntryId = null;
-    this.currentExposureDeadlineAt = 0;
+    this.clearExposureTracking();
     this.setLoadingSlow(false);
     this.setHeld(false);
     this.fx.setKeepAwake(false);
-    this.fx.onExposureDisarmed?.(false);
+    this.disarmNativeWatchdog(false);
+  }
+
+  private setAuthoredShow(
+    next: { title: string; items: CuratedItem[]; cursor: number; slideDurationMs: number } | null
+  ): void {
+    const prevTitle = this.authoredShow?.title ?? null;
+    const nextTitle = next?.title ?? null;
+    this.authoredShow = next;
+    if (prevTitle !== nextTitle) {
+      this.fx.onAuthoredShowChange?.(nextTitle);
+    }
+  }
+
+  private clearExposureTracking(): void {
+    this.currentExposureEntryIds.clear();
+    this.currentExposureDeadlineAt = 0;
+  }
+
+  private disarmNativeWatchdog(keepBlankCover: boolean): void {
+    this.exposureGeneration += 1;
+    this.fx.onExposureDisarmed?.(this.exposureGeneration, keepBlankCover);
   }
 
   private setLoadingSlow(value: boolean): void {
@@ -766,15 +859,36 @@ export class SessionController {
   }
 
   /**
-   * Starts (or preserves, if the exact same artwork is re-shown) the single monotonic
-   * 5-minute OLED exposure deadline and arms both the JS timer and native Swift watchdog.
+   * Starts or preserves the single monotonic 5-minute OLED exposure deadline across
+   * both primary and Diptych companion IDs. Overlapping presentations of the same work
+   * NEVER grant a fresh window without first clearing to pure black!
+   * Returns `false` if an overlapping expired work forced an immediate park-to-black.
    */
-  private beginExposureWindow(currentSession: number, entryId: string): void {
+  private beginExposureWindow(
+    currentSession: number,
+    shown: Shown,
+    isFreshFromBlack: boolean
+  ): boolean {
     const now = this.fx.now();
     const maxMs = this.getMaxExposureMs();
+    const nextIds = new Set<string>([shown.entry.id]);
+    if (shown.companion) nextIds.add(shown.companion.id);
 
-    if (this.currentExposureEntryId !== entryId || this.currentExposureDeadlineAt <= now) {
-      this.currentExposureEntryId = entryId;
+    const overlapsPrevious =
+      !isFreshFromBlack &&
+      this.currentExposureDeadlineAt > 0 &&
+      Array.from(nextIds).some((id) => this.currentExposureEntryIds.has(id));
+
+    if (overlapsPrevious) {
+      // Preserve the existing deadline across overlapping presentations (single-favorite or 2-portrait swap).
+      for (const id of nextIds) this.currentExposureEntryIds.add(id);
+      if (this.currentExposureDeadlineAt <= now) {
+        // Deadline already exhausted without a black frame in between -> park black immediately!
+        this.end();
+        return false;
+      }
+    } else {
+      this.currentExposureEntryIds = nextIds;
       this.currentExposureDeadlineAt = now + maxMs;
     }
 
@@ -782,7 +896,6 @@ export class SessionController {
     this.exposureGeneration += 1;
     const gen = this.exposureGeneration;
 
-    // Native Swift watchdog sits at `remainingMs + grace + 5s` as a hard failsafe if JS ever hangs.
     const nativeTtlMs = remainingMs + this.config.crossfadeLoadGraceMs + 5000;
     this.fx.onExposureArmed?.(gen, nativeTtlMs);
 
@@ -796,9 +909,9 @@ export class SessionController {
         this.armStrictGraceCutoff(currentSession, this.requestId);
       }
     }, remainingMs);
+    return true;
   }
 
-  /** Ensures `current` fades to pure black no later than `exposureDeadlineAt + crossfadeLoadGraceMs`. */
   private armStrictGraceCutoff(currentSession: number, reqId: number): void {
     if (!this.current || this.graceTimer !== undefined) return;
     const now = this.fx.now();
@@ -826,7 +939,7 @@ export class SessionController {
 
   private armDisplayTimer(currentSession: number, reqId: number): void {
     this.fx.clearTimeout(this.stepTimer);
-    if (this.held) return;
+    if (this.held || this.suspendedForAlert) return;
     const desiredInterval = this.authoredShow
       ? this.authoredShow.slideDurationMs
       : this.config.intervalMs;
@@ -839,7 +952,8 @@ export class SessionController {
         this.sessionId === currentSession &&
         this.state === 'showing' &&
         this.current?.requestId === reqId &&
-        !this.held
+        !this.held &&
+        !this.suspendedForAlert
       ) {
         this.next(/* manual */ false);
       }
@@ -894,7 +1008,9 @@ export class SessionController {
     const unique: CuratedItem[] = [];
     const seen = new Set<string>();
     for (const item of candidates) {
-      if (item.entry.id === excludeId || seen.has(item.entry.id)) continue;
+      if (item.entry.id === excludeId || seen.has(item.entry.id) || this.curator.isHidden(item.entry.id)) {
+        continue;
+      }
       seen.add(item.entry.id);
       unique.push(item);
     }
@@ -936,9 +1052,9 @@ export class SessionController {
     this.incoming = null;
     this.state = 'showing';
     this.pendingHistoryAppend = false;
-    this.beginExposureWindow(this.sessionId, this.current.entry.id);
     this.emitSlots();
     this.fx.snapOpacities(true);
+    this.beginExposureWindow(this.sessionId, this.current, /* isFreshFromBlack */ false);
   }
 
   private loadItem(
@@ -948,7 +1064,6 @@ export class SessionController {
     manual = false
   ): void {
     if (this.sessionId !== currentSession) return;
-    // Clear step/notice/watchdog timers, but preserve any active `graceTimer` so retries cannot extend OLED grace!
     this.fx.clearTimeout(this.stepTimer);
     this.fx.clearTimeout(this.loadingNoticeTimer);
     this.fx.clearTimeout(this.watchdogTimer);
@@ -980,7 +1095,8 @@ export class SessionController {
 
     const companion =
       this.frameMode === 'diptych'
-        ? (item.companion ?? this.curator.pickCompanionPortrait(item.entry))
+        ? (item.companion ??
+          this.curator.pickCompanionPortrait(item.entry, this.currentExposureEntryIds))
         : undefined;
 
     const shown: Shown = {
@@ -1003,7 +1119,6 @@ export class SessionController {
       this.emitSlots();
       this.fx.snapOpacities(true);
 
-      // Arm strict grace cutoff on automatic transitions OR if the current artwork is already at/past its 5m deadline.
       if (!manual || this.getRemainingExposureMs() <= 0) {
         this.armStrictGraceCutoff(currentSession, reqId);
       }
@@ -1040,8 +1155,10 @@ export class SessionController {
         this.fx.clearTimeout(this.watchdogTimer);
         this.watchdogTimer = undefined;
         this.current = null;
-        this.currentExposureEntryId = null;
-        this.currentExposureDeadlineAt = 0;
+        this.clearExposureTracking();
+        // Screen is now pure black while incoming continues loading/falling back — disarm native watchdog
+        // so slow loads are not killed at +15s before offline fallback gets a chance to run!
+        this.disarmNativeWatchdog(false);
         this.emitSlots();
         this.fx.snapOpacities(false);
       }
@@ -1071,9 +1188,12 @@ export class SessionController {
         this.state = 'showing';
         this.emitSlots();
         this.fx.snapOpacities(true);
-        this.beginExposureWindow(currentSession, this.current.entry.id);
         this.prefetchUpcoming();
-        this.armDisplayTimer(currentSession, this.current.requestId);
+        if (!this.suspendedForAlert) {
+          if (this.beginExposureWindow(currentSession, this.current, /* isFreshFromBlack */ false)) {
+            this.armDisplayTimer(currentSession, this.current.requestId);
+          }
+        }
       }
     };
 
@@ -1088,7 +1208,6 @@ export class SessionController {
     message?: string
   ): void {
     if (this.sessionId !== currentSession || this.requestId !== reqId) return;
-    // Preserve `graceTimer` across retries so consecutive failures cannot keep `current` alive past its deadline!
     this.fx.clearTimeout(this.stepTimer);
     this.fx.clearTimeout(this.loadingNoticeTimer);
     this.fx.clearTimeout(this.watchdogTimer);
@@ -1104,8 +1223,8 @@ export class SessionController {
       this.incoming = null;
     } else if (this.current?.requestId === reqId) {
       this.current = null;
-      this.currentExposureEntryId = null;
-      this.currentExposureDeadlineAt = 0;
+      this.clearExposureTracking();
+      this.disarmNativeWatchdog(false);
       this.fx.snapOpacities(false);
     }
     this.emitSlots();
@@ -1121,7 +1240,6 @@ export class SessionController {
       });
     }
 
-    // In authored finite exhibitions, simply skip unavailable works in sequence without injecting unrelated fallbacks.
     if (this.authoredShow) {
       const next = this.nextItem();
       if (next && this.failures < this.config.maxFailures) {
@@ -1132,7 +1250,6 @@ export class SessionController {
       return;
     }
 
-    // Before giving up on a brief Wi-Fi hiccup, smoothly fall back to a cached or bundled starter work.
     if (this.failures >= 2) {
       const fallback = this.nextOfflineFallback(this.current?.entry.id ?? failedId);
       if (fallback && this.failures < this.config.maxFailures) {

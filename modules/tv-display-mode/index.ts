@@ -23,7 +23,7 @@ export type TvDisplayModeInfo = {
 type NativeTvDisplayModeModule = {
   getDisplayModeAsync(): Promise<Record<string, unknown>>;
   armExposureWatchdogAsync(generation: number, ttlMs: number): Promise<boolean>;
-  disarmExposureWatchdogAsync(keepBlankCover: boolean): Promise<void>;
+  disarmExposureWatchdogAsync(generation: number, keepBlankCover: boolean): Promise<void>;
   addListener?(eventName: string, listener: (payload: Record<string, unknown>) => void): EventSubscription;
 };
 
@@ -137,10 +137,13 @@ export async function armNativeExposureWatchdogAsync(
   }
 }
 
-export async function disarmNativeExposureWatchdogAsync(keepBlankCover = false): Promise<void> {
+export async function disarmNativeExposureWatchdogAsync(
+  generation: number,
+  keepBlankCover = false
+): Promise<void> {
   if (!NativeTvDisplayMode?.disarmExposureWatchdogAsync) return;
   try {
-    await NativeTvDisplayMode.disarmExposureWatchdogAsync(keepBlankCover);
+    await NativeTvDisplayMode.disarmExposureWatchdogAsync(generation, keepBlankCover);
   } catch {
     // Non-fatal on web/non-tvOS
   }

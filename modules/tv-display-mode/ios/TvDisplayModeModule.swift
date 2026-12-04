@@ -7,6 +7,7 @@ import AVKit
 public final class TvDisplayModeModule: Module {
   private var thermalObserver: NSObjectProtocol?
   private var resignActiveObserver: NSObjectProtocol?
+  private var becomeActiveObserver: NSObjectProtocol?
   private var enterBackgroundObserver: NSObjectProtocol?
   #if os(tvOS)
   private var displaySettingsObserver: NSObjectProtocol?
@@ -53,13 +54,13 @@ public final class TvDisplayModeModule: Module {
 
     /**
      * Arms a monotonic native exposure watchdog on the main thread.
-     * If JS stalls or fails to advance/disarm before `ttlMs` elapses, native Swift
-     * covers the key window in pure black above all RN modals, releases
-     * `isIdleTimerDisabled`, and emits `onWatchdogBlanked`.
+     * Rejects stale generations (including any generation older than the last disarm).
+     * If JS stalls past `ttlMs`, Swift covers the key window in pure black above all views,
+     * releases `isIdleTimerDisabled`, and emits `onWatchdogBlanked`.
      */
     AsyncFunction("armExposureWatchdogAsync") { (generation: Int, ttlMs: Double) -> Bool in
       return await MainActor.run {
-        guard generation >= self.watchdogGeneration else {
+        guard generation > self.watchdogGeneration else {
           return false
         }
         self.watchdogGeneration = generation
@@ -67,24 +68,35 @@ public final class TvDisplayModeModule: Module {
 
         let clampedSeconds = max(1.0, min(ttlMs / 1000.0, 600.0))
         self.watchdogDeadlineMonotonic = CACurrentMediaTime() + clampedSeconds
-        self.watchdogTimer?.invalidate()
-        self.watchdogTimer = Timer.scheduledTimer(withTimeInterval: clampedSeconds, repeats: false) { [weak self] _ in
-          Task { @MainActor in
-            self?.handleWatchdogExpired(forGeneration: generation)
-          }
-        }
+        self.scheduleWatchdogTimer(seconds: clampedSeconds, forGeneration: generation)
         return true
       }
     }
 
-    /** Disarms the native exposure watchdog (and optionally keeps or clears the black cover). */
-    AsyncFunction("disarmExposureWatchdogAsync") { (keepBlankCover: Bool) -> Void in
+    /**
+     * Disarms the native exposure watchdog at `generation` so any older in-flight arm call
+     * is rejected. Optionally keeps the pure-black cover active until JS clears the stage.
+     */
+    AsyncFunction("disarmExposureWatchdogAsync") { (generation: Int, keepBlankCover: Bool) -> Void in
       await MainActor.run {
+        if generation >= self.watchdogGeneration {
+          self.watchdogGeneration = generation
+        }
         self.disarmWatchdogInternal(removeCover: !keepBlankCover)
         if keepBlankCover {
           self.showBlankOverlay()
           UIApplication.shared.isIdleTimerDisabled = false
         }
+      }
+    }
+  }
+
+  @MainActor
+  private func scheduleWatchdogTimer(seconds: TimeInterval, forGeneration generation: Int) {
+    watchdogTimer?.invalidate()
+    watchdogTimer = Timer.scheduledTimer(withTimeInterval: max(0.05, seconds), repeats: false) { [weak self] _ in
+      Task { @MainActor in
+        self?.handleWatchdogExpired(forGeneration: generation)
       }
     }
   }
@@ -202,10 +214,30 @@ public final class TvDisplayModeModule: Module {
         queue: .main
       ) { [weak self] _ in
         Task { @MainActor in
-          // Never leave idle timer suppressed when the app loses active focus.
+          // Pause timer & release idle timer while Control Center / Siri is up,
+          // preserving `watchdogDeadlineMonotonic` so `didBecomeActive` resumes the exact deadline.
           UIApplication.shared.isIdleTimerDisabled = false
           self?.watchdogTimer?.invalidate()
           self?.watchdogTimer = nil
+        }
+      }
+    }
+
+    if becomeActiveObserver == nil {
+      becomeActiveObserver = NotificationCenter.default.addObserver(
+        forName: UIApplication.didBecomeActiveNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        Task { @MainActor in
+          guard let self, self.watchdogDeadlineMonotonic > 0 else { return }
+          let remaining = self.watchdogDeadlineMonotonic - CACurrentMediaTime()
+          let gen = self.watchdogGeneration
+          if remaining <= 0.1 {
+            self.handleWatchdogExpired(forGeneration: gen)
+          } else {
+            self.scheduleWatchdogTimer(seconds: remaining, forGeneration: gen)
+          }
         }
       }
     }
@@ -249,6 +281,10 @@ public final class TvDisplayModeModule: Module {
       NotificationCenter.default.removeObserver(o)
       resignActiveObserver = nil
     }
+    if let o = becomeActiveObserver {
+      NotificationCenter.default.removeObserver(o)
+      becomeActiveObserver = nil
+    }
     if let o = enterBackgroundObserver {
       NotificationCenter.default.removeObserver(o)
       enterBackgroundObserver = nil
@@ -268,13 +304,14 @@ public final class TvDisplayModeModule: Module {
 
   @MainActor
   private func handleWatchdogExpired(forGeneration generation: Int) {
-    guard generation == watchdogGeneration else { return }
+    guard generation == watchdogGeneration, watchdogDeadlineMonotonic > 0 else { return }
     let now = CACurrentMediaTime()
     if now + 0.25 < watchdogDeadlineMonotonic {
       return
     }
     watchdogTimer?.invalidate()
     watchdogTimer = nil
+    watchdogDeadlineMonotonic = 0
     showBlankOverlay()
     UIApplication.shared.isIdleTimerDisabled = false
     sendEvent("onWatchdogBlanked", [

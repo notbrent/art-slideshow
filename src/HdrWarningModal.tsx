@@ -1,7 +1,7 @@
 import { BlurView } from 'expo-blur';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Modal, Pressable, StyleSheet, Text, TVFocusGuideView, View } from 'react-native';
+import { Animated, Easing, Pressable, StyleSheet, Text, TVFocusGuideView, View } from 'react-native';
 
 import type { TvDisplayModeInfo } from '../modules/tv-display-mode';
 import { useTvFocusSpring } from './tvFocus';
@@ -14,6 +14,9 @@ type HdrWarningModalProps = {
   displayMode: TvDisplayModeInfo | null;
   checking: boolean;
   statusNote?: string | null;
+  /** Controlled Step 2 confirmation state (allows parent BackHandler to step Step 2 -> Step 1 safely). */
+  confirming: boolean;
+  onSetConfirming: (next: boolean) => void;
   onRecheck: () => void;
   onConfirmDisable: () => void;
   /** Fired if the warning sits unattended in HDR mode past `HDR_WARNING_IDLE_TIMEOUT_MS`. */
@@ -80,24 +83,25 @@ function TvAlertButton({
 }
 
 /**
- * Native Apple TV-styled OLED-safe HDR alert.
+ * Native Apple TV-styled OLED-safe HDR alert rendered as an in-tree focus-trapped overlay
+ * (avoiding `react-native-tvos` Fabric `<Modal>`'s native Back-button dismiss desync bug).
  *
  * Key OLED protections while active in HDR:
- * - Uses subdued luminance (no blinding 0.96 solid-white pills) and a continuous gentle drift.
- * - Native spring elevation on focus for authentic tvOS remote tactility.
+ * - Subdued focus highlight + continuous gentle drift (no blazing 0.96 solid-white pills).
  * - Automatically parks to pure black (releasing `keepAwake`) after 75s of inactivity.
- * - Step 1 ignores Back/Menu until SDR is restored or the user explicitly confirms in Step 2.
+ * - Step 1 genuinely ignores Back/Menu until SDR is restored or the user explicitly confirms in Step 2.
  */
 export function HdrWarningModal({
   visible,
   displayMode,
   checking,
   statusNote,
+  confirming,
+  onSetConfirming,
   onRecheck,
   onConfirmDisable,
   onIdleTimeout,
 }: HdrWarningModalProps) {
-  const [confirming, setConfirming] = useState(false);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const onIdleTimeoutRef = useRef(onIdleTimeout);
   onIdleTimeoutRef.current = onIdleTimeout;
@@ -115,7 +119,6 @@ export function HdrWarningModal({
 
   useEffect(() => {
     if (!visible) {
-      setConfirming(false);
       clearTimeout(idleTimerRef.current);
       return;
     }
@@ -123,7 +126,6 @@ export function HdrWarningModal({
     return () => clearTimeout(idleTimerRef.current);
   }, [visible, resetIdleTimer]);
 
-  // Slow continuous positional drift while visible in HDR mode so text/buttons never hammer fixed subpixels.
   useEffect(() => {
     if (!visible) {
       driftX.setValue(0);
@@ -146,6 +148,8 @@ export function HdrWarningModal({
     return () => anim.stop();
   }, [visible, driftX, driftY]);
 
+  if (!visible) return null;
+
   const headroom = displayMode?.currentEDRHeadroom ?? 1.0;
   const headroomText = `${headroom.toFixed(1)}×`;
   const matchText =
@@ -156,16 +160,13 @@ export function HdrWarningModal({
         : 'HDR Display Mode';
 
   return (
-    <Modal
-      transparent
-      animationType="fade"
-      visible={visible}
-      onRequestClose={() => {
-        resetIdleTimer();
-        if (confirming) {
-          setConfirming(false);
-        }
-      }}
+    <TVFocusGuideView
+      autoFocus
+      trapFocusUp
+      trapFocusDown
+      trapFocusLeft
+      trapFocusRight
+      style={styles.overlayLayer}
     >
       <View style={styles.root}>
         <BlurView tint="systemChromeMaterialDark" intensity={92} style={StyleSheet.absoluteFill} />
@@ -211,7 +212,7 @@ export function HdrWarningModal({
                 <TvAlertButton
                   label="Disable Warning…"
                   focusable={visible && !confirming}
-                  onPress={() => setConfirming(true)}
+                  onPress={() => onSetConfirming(true)}
                   onInteract={resetIdleTimer}
                 />
               </TVFocusGuideView>
@@ -234,7 +235,7 @@ export function HdrWarningModal({
                   label="Keep Warning On"
                   focusable={visible && confirming}
                   preferredFocus={visible && confirming}
-                  onPress={() => setConfirming(false)}
+                  onPress={() => onSetConfirming(false)}
                   onInteract={resetIdleTimer}
                 />
                 <TvAlertButton
@@ -251,11 +252,19 @@ export function HdrWarningModal({
           )}
         </Animated.View>
       </View>
-    </Modal>
+    </TVFocusGuideView>
   );
 }
 
 const styles = StyleSheet.create({
+  overlayLayer: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 50,
+  },
   root: {
     flex: 1,
     backgroundColor: 'transparent',

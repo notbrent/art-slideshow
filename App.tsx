@@ -11,6 +11,7 @@ import {
   PixelRatio,
   Pressable,
   StyleSheet,
+  TVEventControl,
   useTVEventHandler,
   useWindowDimensions,
   View,
@@ -100,7 +101,24 @@ const catalogue = filterCatalogue(catalogueJson as CatalogueEntry[]);
 const CATALOGUE_BY_ID = new Map<string, CatalogueEntry>(catalogue.map((e) => [e.id, e]));
 const TOTAL_COLOR_PAINTINGS = catalogue.filter((e) => matchesCollectionFilter(e, 'color-paintings')).length;
 
-/** How long each artwork is visible (capped at strict 5-minute OLED exposure ceiling). */
+// Hydrate bundled starter entries with measured pixel stats (`luma`, `lumaP95`, `palette`, `focalY`)
+// from `assets/catalogue.json` so cold-launch slides get fast palette washes and calibrated dimming.
+const HYDRATED_STARTER_ENTRIES: readonly CatalogueEntry[] = STARTER_ENTRIES.map((s) => {
+  const fromCat = CATALOGUE_BY_ID.get(s.id);
+  if (!fromCat) return s;
+  return {
+    ...s,
+    luma: fromCat.luma,
+    lumaP95: fromCat.lumaP95,
+    palette: fromCat.palette,
+    focalY: fromCat.focalY,
+    mood: fromCat.mood ?? s.mood,
+    style: fromCat.style ?? s.style,
+    subjects: fromCat.subjects ?? s.subjects,
+  };
+});
+
+const HAS_EXPLICIT_INTERVAL_OVERRIDE = Boolean(process.env.EXPO_PUBLIC_INTERVAL_SECONDS?.trim());
 const INTERVAL_MS = Math.min(
   MAX_ARTWORK_EXPOSURE_MS,
   parseIntervalMs(process.env.EXPO_PUBLIC_INTERVAL_SECONDS, 300)
@@ -108,7 +126,6 @@ const INTERVAL_MS = Math.min(
 const FADE_MS = 1500;
 const CROSSFADE_MS = 2800;
 const MANUAL_CROSSFADE_MS = 420;
-/** Max time the current work waits for a staged successor past deadline before fading to black. */
 const CROSSFADE_LOAD_GRACE_MS = 10 * 1000;
 const LOAD_TIMEOUT_MS = 60 * 1000;
 const MANUAL_LOAD_TIMEOUT_MS = 12 * 1000;
@@ -117,7 +134,6 @@ const RETRY_DELAY_MS = 5 * 1000;
 const MAX_FAILURES = 5;
 const CAPTION_DURATION_MS = 6 * 1000;
 const PLACARD_DURATION_MS = 15 * 1000;
-/** Hard absolute ceiling for any open placard/exhibitions overlay even under repeated input. */
 const PLACARD_ABSOLUTE_MAX_MS = 60 * 1000;
 const TOAST_DURATION_MS = 3000;
 const QUICK_SKIP_THRESHOLD_MS = 8 * 1000;
@@ -131,14 +147,6 @@ Image.configureCache({
   maxMemoryCount: MAX_MEMORY_CACHE_COUNT,
 });
 
-/**
- * Apple TV OLED fine-art gallery display.
- *
- * Enforces a strict 5-minute monotonic per-artwork OLED exposure ceiling (backed by both JS timers
- * and a native Swift blanking watchdog), pixel-measured per-artwork adaptive matte dimming,
- * 9 curated framing modes (incl. 16:9 Fill OLED & 2-up Portrait Diptych), Look Closer 4K brushwork
- * tours, finite authored museum exhibitions, Gallery Hours, and event-driven SDR/HDR protection.
- */
 function ArtSlideshowApp() {
   const { markInteractive } = useObserve();
   const markedInteractiveRef = useRef(false);
@@ -172,14 +180,20 @@ function ArtSlideshowApp() {
   const [ended, setEnded] = useState(false);
   const [held, setHeld] = useState(false);
   const [lookCloser, setLookCloser] = useState(false);
+  const lookCloserRef = useRef(false);
+  lookCloserRef.current = lookCloser;
   const [frameMode, setFrameModeState] = useState<FrameMode>(initialMode);
   const [galleryFilters, setGalleryFiltersState] = useState<GalleryFilters>(initialGalleryFilters);
+  const galleryFiltersRef = useRef<GalleryFilters>(initialGalleryFilters);
+  galleryFiltersRef.current = galleryFilters;
   const [sessionDuration, setSessionDurationState] = useState<SessionDuration>(
     () => prefsRef.current!.sessionDuration
   );
   const [galleryHours, setGalleryHoursState] = useState<GalleryHoursMode>(
     () => prefsRef.current!.galleryHours
   );
+  const galleryHoursRef = useRef<GalleryHoursMode>(galleryHours);
+  galleryHoursRef.current = galleryHours;
   const [matchingCount, setMatchingCount] = useState<number>(TOTAL_COLOR_PAINTINGS);
   const [panelLayout, setPanelLayoutState] = useState<PanelLayout>(initialPanelLayout);
   const [autoCaption, setAutoCaptionState] = useState<boolean>(initialAutoCaption);
@@ -196,20 +210,31 @@ function ArtSlideshowApp() {
   const [loadingSlow, setLoadingSlow] = useState(false);
   const [displayMode, setDisplayMode] = useState<TvDisplayModeInfo | null>(null);
   const [thermalState, setThermalState] = useState<TvThermalState>('nominal');
+  const thermalStateRef = useRef<TvThermalState>('nominal');
+  thermalStateRef.current = thermalState;
   const [checkingDisplay, setCheckingDisplay] = useState(false);
   const [hdrStatusNote, setHdrStatusNote] = useState<string | null>(null);
+  const [hdrConfirming, setHdrConfirming] = useState(false);
+  const hdrConfirmingRef = useRef(false);
+  hdrConfirmingRef.current = hdrConfirming;
   const [suppressHdrWarning, setSuppressHdrWarning] = useState<boolean>(
     () => prefsRef.current!.suppressHdrWarning
   );
   const [activeAuthoredShowTitle, setActiveAuthoredShowTitle] = useState<string | null>(null);
+  const activeAuthoredShowTitleRef = useRef<string | null>(null);
+  activeAuthoredShowTitleRef.current = activeAuthoredShowTitle;
 
   const hdrLoggedRef = useRef(false);
   const hdrRecheckTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const hdrNoteTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const lastRoomTitleRef = useRef<string>('');
   const lastSlideDisplayedAtRef = useRef<number>(0);
+  const initialUrlHandledRef = useRef(false);
+  /** Date string (YYYY-MM-DD) for which Smart Night has already auto-switched to Evening Nocturnes. */
+  const smartNightAppliedDateRef = useRef<string | null>(null);
+  /** Suspends automatic Gallery Hours close after an explicit manual wake or setting change until next open window. */
+  const manualHoursOverrideRef = useRef(false);
 
-  /** Exposure telemetry accumulators flushed to `expo-observe` on session end / background. */
   const telemetryRef = useRef({
     slidesShown: 0,
     maxDwellSec: 0,
@@ -227,19 +252,30 @@ function ArtSlideshowApp() {
   const hdrWarningVisibleRef = useRef(hdrWarningVisible);
   hdrWarningVisibleRef.current = hdrWarningVisible;
 
+  useEffect(() => {
+    if (!hdrWarningVisible) {
+      setHdrConfirming(false);
+    }
+  }, [hdrWarningVisible]);
+
   const authoredExhibitions = useMemo(
     () => buildAuthoredExhibitions(catalogue, new Set(prefsRef.current?.hiddenIds ?? [])),
     [hiddenVersion]
   );
+  const authoredExhibitionsRef = useRef(authoredExhibitions);
+  authoredExhibitionsRef.current = authoredExhibitions;
 
   const recentEntries = useMemo(() => {
+    const hiddenSet = new Set(prefsRef.current?.hiddenIds ?? []);
     const out: CatalogueEntry[] = [];
     for (let i = recentIds.length - 1; i >= 0; i--) {
-      const e = CATALOGUE_BY_ID.get(recentIds[i]);
+      const id = recentIds[i];
+      if (hiddenSet.has(id)) continue;
+      const e = CATALOGUE_BY_ID.get(id);
       if (e) out.push(e);
     }
     return out;
-  }, [recentIds]);
+  }, [recentIds, hiddenVersion]);
 
   const keepAwakeDesiredRef = useRef(false);
   const forceKeepAwake = useCallback(() => {
@@ -252,7 +288,6 @@ function ArtSlideshowApp() {
       });
   }, []);
 
-  // Re-assert tvOS idle-timer suppression every 60s ONLY while actively displaying (never during HDR alert idle).
   useEffect(() => {
     if (ended || hdrWarningVisible) return;
     const id = setInterval(() => {
@@ -270,8 +305,6 @@ function ArtSlideshowApp() {
   const orbitY = useRef(new Animated.Value(0)).current;
   const orbitStepRef = useRef(0);
 
-  // Continuous OLED pixel-shift orbit: glides the entire framed stage + auto-caption
-  // along a 25-point clockwise 5×5 orbit (±18pt / ±36px at 4K) every 45s while Studying (60s normal).
   useEffect(() => {
     if (ended) return;
     const intervalMs = pixelShiftIntervalMs(held);
@@ -356,10 +389,31 @@ function ArtSlideshowApp() {
     };
   }, []);
 
+  const applyThermalPolicy = useCallback(
+    (nextThermal: TvThermalState) => {
+      thermalStateRef.current = nextThermal;
+      setThermalState(nextThermal);
+      const controller = controllerRef.current;
+      if (nextThermal === 'critical') {
+        telemetryRef.current.thermalDowngrades += 1;
+        showToast('Apple TV warm · pausing gallery for safety');
+        controller?.end();
+      } else if (nextThermal === 'serious') {
+        telemetryRef.current.thermalDowngrades += 1;
+        controller?.setPrefetchLimit(1);
+      } else {
+        controller?.setPrefetchLimit(3);
+      }
+    },
+    [showToast]
+  );
+
   const applyDisplayModeSnapshot = useCallback(
     (info: TvDisplayModeInfo, userInitiated = false) => {
       setDisplayMode(info);
-      setThermalState(info.thermalState);
+      if (info.thermalState !== thermalStateRef.current) {
+        applyThermalPolicy(info.thermalState);
+      }
 
       if (info.displayState === 'hdr') {
         telemetryRef.current.hdrDetected = true;
@@ -394,7 +448,7 @@ function ArtSlideshowApp() {
         }
       }
     },
-    [showToast]
+    [applyThermalPolicy, showToast]
   );
 
   const checkDisplayMode = useCallback(
@@ -410,6 +464,7 @@ function ArtSlideshowApp() {
 
   const confirmDisableHdrWarning = useCallback(() => {
     setSuppressHdrWarning(true);
+    setHdrConfirming(false);
     if (prefsRef.current) {
       prefsRef.current = { ...prefsRef.current, suppressHdrWarning: true };
       savePreferences(prefsRef.current);
@@ -421,7 +476,7 @@ function ArtSlideshowApp() {
         edr_headroom: Number((displayMode?.currentEDRHeadroom ?? 1).toFixed(2)),
       },
     });
-    showToast('HDR alert disabled (re-enable anytime in Exhibitions)');
+    showToast('HDR alert disabled (re-enable anytime in Gallery → OLED Care)');
   }, [displayMode, showToast]);
 
   const hidePlacard = useCallback(() => {
@@ -482,6 +537,7 @@ function ArtSlideshowApp() {
       catalogue,
       {
         intervalMs: INTERVAL_MS,
+        overrideIntervalMs: HAS_EXPLICIT_INTERVAL_OVERRIDE ? INTERVAL_MS : undefined,
         sessionMs: SESSION_DURATION_MS[prefs.sessionDuration],
         fadeMs: FADE_MS,
         crossfadeMs: CROSSFADE_MS,
@@ -514,6 +570,9 @@ function ArtSlideshowApp() {
             flushExposureTelemetry('session_ended');
           }
         },
+        onAuthoredShowChange: (title) => {
+          setActiveAuthoredShowTitle(title);
+        },
         onHoldChange: (isHeld) => setHeld(isHeld),
         onAuthoredShowFinished: (title) => {
           showToast(`${title} complete · fading to black`);
@@ -521,8 +580,8 @@ function ArtSlideshowApp() {
         onExposureArmed: (generation, ttlMs) => {
           void armNativeExposureWatchdogAsync(generation, ttlMs);
         },
-        onExposureDisarmed: (keepBlankCover) => {
-          void disarmNativeExposureWatchdogAsync(keepBlankCover);
+        onExposureDisarmed: (generation, keepBlankCover) => {
+          void disarmNativeExposureWatchdogAsync(generation, keepBlankCover);
         },
         onLoadingSlowChange: (isSlow) => setLoadingSlow(isSlow),
         onLoadFailure: ({ entry, reason, failures, manual }) => {
@@ -555,7 +614,6 @@ function ArtSlideshowApp() {
           lastSlideDisplayedAtRef.current = nowMs;
           telemetryRef.current.slidesShown += 1;
           setLookCloser(false);
-          // Refresh live clock profile cleanly at each slide boundary (for smooth twilight ramp).
           setClockTick(nowMs);
 
           if (!markedInteractiveRef.current) {
@@ -571,7 +629,6 @@ function ArtSlideshowApp() {
             savePreferences(prefsRef.current);
           }
 
-          // OLED caption gating: at fast 1m/2m paces, show auto-caption only when entering a new room.
           const isNewRoom = roomTitle !== lastRoomTitleRef.current;
           lastRoomTitleRef.current = roomTitle;
           const activePace = controllerRef.current?.getGalleryFilters().pace ?? '5m';
@@ -660,7 +717,7 @@ function ArtSlideshowApp() {
         now: () => Date.now(),
       },
       {
-        starterEntries: STARTER_ENTRIES,
+        starterEntries: HYDRATED_STARTER_ENTRIES,
         favoriteIds: new Set(prefs.favoriteIds),
         hiddenIds: new Set(prefs.hiddenIds),
         seenIds: new Set(prefs.seenIds),
@@ -668,12 +725,34 @@ function ArtSlideshowApp() {
         stylePenalties: prefs.stylePenalties,
         initialFrameMode: initialMode,
         initialCollectionFilter,
-        initialGalleryFilters: process.env.EXPO_PUBLIC_INTERVAL_SECONDS
-          ? { ...initialGalleryFilters, pace: '5m' }
-          : initialGalleryFilters,
+        initialGalleryFilters,
       }
     );
   }
+
+  // Suspend slideshow rotation underneath while the blocking HDR alert is visible.
+  useEffect(() => {
+    controllerRef.current?.setSuspendedForAlert(hdrWarningVisible);
+  }, [hdrWarningVisible]);
+
+  // Enable tvOS Menu key interception whenever an in-tree overlay or Look Closer is active;
+  // disable on the bare gallery stage so Menu still exits cleanly to the Apple TV Home Screen.
+  const shouldInterceptMenuKey =
+    hdrWarningVisible ||
+    placardMode === 'full' ||
+    placardMode === 'exhibitions' ||
+    lookCloser;
+
+  useEffect(() => {
+    if (shouldInterceptMenuKey) {
+      TVEventControl.enableTVMenuKey();
+    } else {
+      TVEventControl.disableTVMenuKey();
+    }
+    return () => {
+      TVEventControl.disableTVMenuKey();
+    };
+  }, [shouldInterceptMenuKey]);
 
   // Subscribe to native AVDisplayManager mode switches, thermal state, and Swift blanking watchdog.
   useEffect(() => {
@@ -681,25 +760,14 @@ function ArtSlideshowApp() {
       applyDisplayModeSnapshot(info, false);
     });
     const subThermal = subscribeThermalStateChange((nextThermal) => {
-      setThermalState(nextThermal);
-      const controller = controllerRef.current;
-      if (nextThermal === 'critical') {
-        telemetryRef.current.thermalDowngrades += 1;
-        showToast('Apple TV warm · pausing gallery for safety');
-        controller?.end();
-      } else if (nextThermal === 'serious') {
-        telemetryRef.current.thermalDowngrades += 1;
-        controller?.setPrefetchLimit(1);
-      } else {
-        controller?.setPrefetchLimit(3);
+      applyThermalPolicy(nextThermal);
+    });
+    const subWatchdog = subscribeWatchdogBlanked((gen) => {
+      if (controllerRef.current?.handleNativeWatchdogBlanked(gen)) {
+        telemetryRef.current.watchdogBlanks += 1;
       }
     });
-    const subWatchdog = subscribeWatchdogBlanked(() => {
-      telemetryRef.current.watchdogBlanks += 1;
-      controllerRef.current?.end();
-    });
 
-    // 5-minute fallback display check in case an HDMI mode switch happens without a tvOS notification.
     const pollId = setInterval(() => {
       if (AppState.currentState === 'active') {
         void checkDisplayMode(false);
@@ -712,37 +780,58 @@ function ArtSlideshowApp() {
       subWatchdog?.remove();
       clearInterval(pollId);
     };
-  }, [applyDisplayModeSnapshot, checkDisplayMode, showToast]);
+  }, [applyDisplayModeSnapshot, applyThermalPolicy, checkDisplayMode]);
 
-  // Gallery Hours & Smart Night scheduler (checked every 60s on wall clock).
+  // Gallery Hours & Smart Night scheduler (runs on 60s wall-clock tick; respects manual overrides
+  // and applies Smart Night auto-nocturnes at most once per evening without overriding manual filter choices).
   useEffect(() => {
-    if (galleryHours === 'off') return;
+    if (galleryHours === 'off') {
+      manualHoursOverrideRef.current = false;
+      return;
+    }
     const evaluate = () => {
       const now = new Date();
-      const status = evaluateGalleryHours(galleryHours, now.getHours());
+      const status = evaluateGalleryHours(galleryHoursRef.current, now.getHours());
       const controller = controllerRef.current;
       if (!controller) return;
-      if (!status.isOpen && controller.getState() !== 'idle') {
+
+      if (status.isOpen) {
+        // Reaching an open window clears any previous manual closed-hours override.
+        manualHoursOverrideRef.current = false;
+      }
+
+      if (!status.isOpen && !manualHoursOverrideRef.current && controller.getState() !== 'idle') {
         showToast('Gallery Hours closed · fading to black');
         controller.end();
-      } else if (
+        return;
+      }
+
+      const todayKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+      const curFilters = galleryFiltersRef.current;
+      if (
         status.isOpen &&
         status.preferNocturnes &&
-        !activeAuthoredShowTitle &&
-        galleryFilters.exhibition === 'all' &&
-        galleryFilters.mood === 'all' &&
-        !galleryFilters.artist
+        smartNightAppliedDateRef.current !== todayKey &&
+        !activeAuthoredShowTitleRef.current &&
+        curFilters.exhibition === 'all' &&
+        curFilters.mood === 'all' &&
+        !curFilters.artist
       ) {
-        const next: GalleryFilters = { ...galleryFilters, exhibition: 'evening-nocturnes' };
-        controller.setGalleryFilters(next);
+        smartNightAppliedDateRef.current = todayKey;
+        const next: GalleryFilters = { ...curFilters, exhibition: 'evening-nocturnes' };
+        const count = controller.setGalleryFilters(next);
         setGalleryFiltersState(next);
+        setMatchingCount(count);
+        if (prefsRef.current) {
+          prefsRef.current = { ...prefsRef.current, galleryFilters: next };
+          savePreferences(prefsRef.current);
+        }
         showToast('Smart Night · switched to Evening Nocturnes');
       }
     };
-    evaluate();
     const id = setInterval(evaluate, 60 * 1000);
     return () => clearInterval(id);
-  }, [galleryHours, galleryFilters, activeAuthoredShowTitle, showToast]);
+  }, [galleryHours, showToast]);
 
   useEffect(() => {
     const controller = controllerRef.current;
@@ -759,19 +848,42 @@ function ArtSlideshowApp() {
     }
   }, [favoriteIds, galleryFilters]);
 
-  // Deep link handler (`artslideshow://exhibition/<id>`, `artslideshow://authored/<id>`, `artslideshow://artwork/<id>`, `artslideshow://evening`).
+  const canStartPlayback = useCallback(
+    (manualWake: boolean): boolean => {
+      if (thermalStateRef.current === 'critical') {
+        showToast('Apple TV is too warm · wait a moment to resume');
+        return false;
+      }
+      if (!manualWake) {
+        const hours = evaluateGalleryHours(galleryHoursRef.current, new Date().getHours());
+        if (!hours.isOpen) return false;
+      } else {
+        const hours = evaluateGalleryHours(galleryHoursRef.current, new Date().getHours());
+        if (!hours.isOpen) {
+          manualHoursOverrideRef.current = true;
+        }
+      }
+      return true;
+    },
+    [showToast]
+  );
+
+  // Stable deep-link handler reading live state from refs (never causes getInitialURL replay loops!).
   const handleDeepLink = useCallback(
     (url: string | null) => {
       if (!url) return;
       const controller = controllerRef.current;
       if (!controller) return;
+      if (!canStartPlayback(/* manualWake */ true)) return;
+
       const cleaned = url.replace(/^artslideshow:\/\//i, '').replace(/^\/+/, '');
       const [kind, rawId] = cleaned.split('/');
       const id = rawId ? decodeURIComponent(rawId) : '';
+      const curFilters = galleryFiltersRef.current;
 
       if (kind === 'evening') {
         const next: GalleryFilters = {
-          ...galleryFilters,
+          ...curFilters,
           exhibition: 'evening-nocturnes',
           artist: undefined,
         };
@@ -780,41 +892,42 @@ function ArtSlideshowApp() {
         setMatchingCount(count);
         controller.setSessionDurationMs(SESSION_DURATION_MS['1h']);
         setSessionDurationState('1h');
-        setActiveAuthoredShowTitle(null);
+        controller.restartIfEnded();
         showToast('Evening Gallery · 60m');
       } else if (kind === 'authored' && id) {
-        const show = authoredExhibitions.find((s) => s.id === id);
-        if (show) {
-          controller.startAuthoredExhibition(show);
-          setActiveAuthoredShowTitle(show.title);
+        const show = authoredExhibitionsRef.current.find((s) => s.id === id);
+        if (show && controller.startAuthoredExhibition(show)) {
           showToast(`${show.title} · ${show.durationLabel}`);
         }
       } else if (kind === 'exhibition' && id && id in EXHIBITION_LABELS) {
         const next: GalleryFilters = {
-          ...galleryFilters,
+          ...curFilters,
           exhibition: id as ExhibitionId,
           artist: undefined,
         };
         const count = controller.setGalleryFilters(next);
         setGalleryFiltersState(next);
         setMatchingCount(count);
-        setActiveAuthoredShowTitle(null);
+        controller.restartIfEnded();
         showToast(EXHIBITION_LABELS[id as ExhibitionId]);
       } else if (kind === 'artwork' && id) {
         const entry = CATALOGUE_BY_ID.get(id);
-        if (entry) {
-          setActiveAuthoredShowTitle(null);
-          controller.jumpToEntry(entry, 'Featured Work');
+        if (entry && controller.jumpToEntry(entry, 'Featured Work')) {
+          showToast(`Opened "${entry.title}"`);
         }
       }
     },
-    [authoredExhibitions, galleryFilters, showToast]
+    [canStartPlayback, showToast]
   );
 
+  // Consume initial launch URL strictly ONCE on mount; subscribe to live incoming URLs separately.
   useEffect(() => {
-    void Linking.getInitialURL().then((url) => {
-      if (url) handleDeepLink(url);
-    });
+    if (!initialUrlHandledRef.current) {
+      initialUrlHandledRef.current = true;
+      void Linking.getInitialURL().then((url) => {
+        if (url) handleDeepLink(url);
+      });
+    }
     const sub = Linking.addEventListener('url', ({ url }) => handleDeepLink(url));
     return () => sub.remove();
   }, [handleDeepLink]);
@@ -823,8 +936,7 @@ function ArtSlideshowApp() {
     const controller = controllerRef.current!;
     let started = false;
     const startSessionIfAllowed = () => {
-      const hours = evaluateGalleryHours(prefsRef.current?.galleryHours ?? 'off', new Date().getHours());
-      if (!hours.isOpen) {
+      if (!canStartPlayback(/* manualWake */ false)) {
         setEnded(true);
         return;
       }
@@ -834,7 +946,6 @@ function ArtSlideshowApp() {
 
     if (AppState.currentState === 'active') {
       startSessionIfAllowed();
-      // Give Apple TV ~1.4s to complete any UIAppSupportsHDR=false HDMI switch to SDR before checking.
       hdrRecheckTimerRef.current = setTimeout(() => {
         void checkDisplayMode(false);
       }, 1400);
@@ -846,11 +957,17 @@ function ArtSlideshowApp() {
       }
       if (nextState === 'active' && !started) {
         startSessionIfAllowed();
+      } else if (nextState === 'active') {
+        if (!canStartPlayback(/* manualWake */ false)) {
+          controller.end();
+        } else {
+          controller.onAppStateChange(nextState);
+          if (keepAwakeDesiredRef.current) {
+            forceKeepAwake();
+          }
+        }
       } else {
         controller.onAppStateChange(nextState);
-        if (nextState === 'active' && keepAwakeDesiredRef.current) {
-          forceKeepAwake();
-        }
       }
       if (nextState === 'active') {
         setClockTick(Date.now());
@@ -869,7 +986,7 @@ function ArtSlideshowApp() {
       clearTimeout(toastTimer.current);
       controller.dispose();
     };
-  }, [checkDisplayMode, flushExposureTelemetry, forceKeepAwake]);
+  }, [canStartPlayback, checkDisplayMode, flushExposureTelemetry, forceKeepAwake]);
 
   const dismissModal = useCallback(() => {
     if (placardModeRef.current === 'exhibitions') {
@@ -879,23 +996,29 @@ function ArtSlideshowApp() {
     hidePlacard();
   }, [hidePlacard, showPlacard]);
 
+  // Unified Menu/Back handler (enabled via TVEventControl.enableTVMenuKey whenever an overlay or Look Closer is active).
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (hdrWarningVisibleRef.current) {
+        // Step 1 stays strictly persistent; Step 2 backs out cleanly to Step 1.
+        if (hdrConfirmingRef.current) {
+          setHdrConfirming(false);
+        }
         return true;
       }
       if (placardModeRef.current === 'full' || placardModeRef.current === 'exhibitions') {
         dismissModal();
         return true;
       }
-      if (lookCloser) {
+      if (lookCloserRef.current) {
         setLookCloser(false);
+        showToast('Returned to full frame');
         return true;
       }
       return false;
     });
     return () => subscription.remove();
-  }, [dismissModal, lookCloser]);
+  }, [dismissModal, showToast]);
 
   const recordQuickSkipIfNeeded = useCallback(() => {
     const cur = controllerRef.current?.getDisplayed();
@@ -1010,7 +1133,6 @@ function ArtSlideshowApp() {
     (next: GalleryFilters, toastPrefix?: string) => {
       const controller = controllerRef.current;
       if (!controller || !prefsRef.current) return;
-      setActiveAuthoredShowTitle(null);
       const count = controller.setGalleryFilters(next);
       setGalleryFiltersState(next);
       setMatchingCount(count);
@@ -1043,7 +1165,6 @@ function ArtSlideshowApp() {
       const show = authoredExhibitions.find((s) => s.id === id);
       if (!controller || !show) return;
       if (controller.startAuthoredExhibition(show)) {
-        setActiveAuthoredShowTitle(show.title);
         hidePlacard();
         showToast(`${show.title} · ${show.durationLabel}`);
       }
@@ -1063,7 +1184,6 @@ function ArtSlideshowApp() {
     };
     const count = controller.setGalleryFilters(nextFilters);
     controller.setSessionDurationMs(SESSION_DURATION_MS['1h']);
-    setActiveAuthoredShowTitle(null);
     setGalleryFiltersState(nextFilters);
     setMatchingCount(count);
     setSessionDurationState('1h');
@@ -1082,10 +1202,10 @@ function ArtSlideshowApp() {
 
   const jumpToRecentArtwork = useCallback(
     (entry: CatalogueEntry) => {
-      setActiveAuthoredShowTitle(null);
-      controllerRef.current?.jumpToEntry(entry, 'Recently Viewed');
-      hidePlacard();
-      showToast(`Reopened "${entry.title}"`);
+      if (controllerRef.current?.jumpToEntry(entry, 'Recently Viewed')) {
+        hidePlacard();
+        showToast(`Reopened "${entry.title}"`);
+      }
     },
     [hidePlacard, showToast]
   );
@@ -1164,6 +1284,11 @@ function ArtSlideshowApp() {
   const cycleGalleryHoursPref = useCallback(() => {
     if (!prefsRef.current) return;
     const next = cycleValue(GALLERY_HOURS_MODES, galleryHours);
+    // Keep session open while user is actively choosing a schedule; takes effect at next window boundary.
+    const status = evaluateGalleryHours(next, new Date().getHours());
+    if (!status.isOpen) {
+      manualHoursOverrideRef.current = true;
+    }
     setGalleryHoursState(next);
     prefsRef.current = { ...prefsRef.current, galleryHours: next };
     savePreferences(prefsRef.current);
@@ -1189,6 +1314,7 @@ function ArtSlideshowApp() {
     const controller = controllerRef.current;
     if (!controller) return;
     if (controller.getState() === 'idle') {
+      if (!canStartPlayback(/* manualWake */ true)) return;
       controller.restartIfEnded();
       void checkDisplayMode(false);
       return;
@@ -1198,8 +1324,9 @@ function ArtSlideshowApp() {
     } else {
       showPlacard('full');
     }
-  }, [checkDisplayMode, hidePlacard, showPlacard]);
+  }, [canStartPlayback, checkDisplayMode, hidePlacard, showPlacard]);
 
+  // Single handler for long-press Select (no duplicate `longSelect` branch in useTVEventHandler!).
   const handleStageLongPress = useCallback(() => {
     if (hdrWarningVisibleRef.current) return;
     if (controllerRef.current?.getState() === 'idle') return;
@@ -1234,6 +1361,7 @@ function ArtSlideshowApp() {
         event.eventType === 'up' ||
         event.eventType === 'down'
       ) {
+        if (!canStartPlayback(/* manualWake */ true)) return;
         controller.restartIfEnded();
         void checkDisplayMode(false);
       }
@@ -1273,8 +1401,6 @@ function ArtSlideshowApp() {
       }
     } else if (event.eventType === 'longPlayPause') {
       if (action === '1' || action === 'up') toggleLookCloser();
-    } else if (event.eventType === 'longSelect') {
-      if (action === '1' || action === 'up') toggleFavoriteCurrent();
     }
   });
 
@@ -1288,7 +1414,7 @@ function ArtSlideshowApp() {
   const renderedSlots = [slots.current, slots.incoming].filter((s): s is NonNullable<typeof s> => s !== null);
   const statusMessage = toast ?? (loadingSlow ? 'Loading artwork…' : null);
 
-  const isModalVisible = hdrWarningVisible || placardMode === 'full' || placardMode === 'exhibitions';
+  const isOverlayOpen = hdrWarningVisible || placardMode === 'full' || placardMode === 'exhibitions';
   const isSwitchingMode = displayMode?.displayState === 'switching';
   const effectiveOledDimmer = computeArtworkOledDimmer(
     activeEntry?.entry ?? null,
@@ -1297,7 +1423,6 @@ function ArtSlideshowApp() {
     hdrWarningVisible
   );
 
-  // Track mean dimmer for session exposure telemetry.
   useEffect(() => {
     if (!activeEntry || ended) return;
     telemetryRef.current.dimmerSum += effectiveOledDimmer;
@@ -1306,55 +1431,57 @@ function ArtSlideshowApp() {
 
   return (
     <ObserveErrorBoundary fallback={() => <View style={styles.screen} />}>
-      <Pressable
-        style={styles.screen}
-        focusable={!isModalVisible}
-        hasTVPreferredFocus={!isModalVisible}
-        tvParallaxProperties={{ enabled: false }}
-        onPress={handleStagePress}
-        onLongPress={handleStageLongPress}
-        accessible={!isModalVisible}
-        accessibilityLabel={
-          activeEntry
-            ? `${activeEntry.entry.title} by ${activeEntry.entry.artist || 'unknown artist'}. Press Select or Down for options.`
-            : 'Art Slideshow'
-        }
-      >
-        <Animated.View
-          style={[
-            StyleSheet.absoluteFill,
-            {
-              opacity: isSwitchingMode ? 0 : 1,
-              transform: [{ translateX: orbitX }, { translateY: orbitY }],
-            },
-          ]}
+      <View style={styles.screen}>
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          focusable={!isOverlayOpen}
+          hasTVPreferredFocus={!isOverlayOpen}
+          tvParallaxProperties={{ enabled: false }}
+          onPress={handleStagePress}
+          onLongPress={handleStageLongPress}
+          accessible={!isOverlayOpen}
+          accessibilityLabel={
+            activeEntry
+              ? `${activeEntry.entry.title} by ${activeEntry.entry.artist || 'unknown artist'}. Press Select or Down for options.`
+              : 'Art Slideshow'
+          }
         >
-          {renderedSlots.map((slot) => {
-            const isIncoming = slots.incoming?.requestId === slot.requestId;
-            return (
-              <Animated.View
-                key={slot.requestId}
-                style={[
-                  StyleSheet.absoluteFill,
-                  {
-                    opacity: getOpacity(slot.requestId),
-                    zIndex: isIncoming ? 2 : 1,
-                  },
-                ]}
-              >
-                <FramedArtwork
-                  shown={slot}
-                  eveningScrimOpacity={timeProfile.eveningScrimOpacity}
-                  oledDimmerOpacity={effectiveOledDimmer}
-                  lookCloser={lookCloser && !isIncoming}
-                  reducedEffects={thermalState === 'serious' || thermalState === 'critical'}
-                  onDisplay={(reqId) => controllerRef.current?.onDisplay(reqId)}
-                  onError={(reqId, message) => controllerRef.current?.onError(reqId, message)}
-                />
-              </Animated.View>
-            );
-          })}
-        </Animated.View>
+          <Animated.View
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                opacity: isSwitchingMode ? 0 : 1,
+                transform: [{ translateX: orbitX }, { translateY: orbitY }],
+              },
+            ]}
+          >
+            {renderedSlots.map((slot) => {
+              const isIncoming = slots.incoming?.requestId === slot.requestId;
+              return (
+                <Animated.View
+                  key={slot.requestId}
+                  style={[
+                    StyleSheet.absoluteFill,
+                    {
+                      opacity: getOpacity(slot.requestId),
+                      zIndex: isIncoming ? 2 : 1,
+                    },
+                  ]}
+                >
+                  <FramedArtwork
+                    shown={slot}
+                    eveningScrimOpacity={timeProfile.eveningScrimOpacity}
+                    oledDimmerOpacity={effectiveOledDimmer}
+                    lookCloser={lookCloser && !isIncoming}
+                    reducedEffects={thermalState === 'serious' || thermalState === 'critical'}
+                    onDisplay={(reqId) => controllerRef.current?.onDisplay(reqId)}
+                    onError={(reqId, message) => controllerRef.current?.onError(reqId, message)}
+                  />
+                </Animated.View>
+              );
+            })}
+          </Animated.View>
+        </Pressable>
 
         {activeEntry && !ended && !hdrWarningVisible && (
           <MuseumPlacard
@@ -1475,6 +1602,8 @@ function ArtSlideshowApp() {
           displayMode={displayMode}
           checking={checkingDisplay}
           statusNote={hdrStatusNote}
+          confirming={hdrConfirming}
+          onSetConfirming={setHdrConfirming}
           onRecheck={() => {
             void checkDisplayMode(true);
           }}
@@ -1485,8 +1614,8 @@ function ArtSlideshowApp() {
           }}
         />
 
-        {!isModalVisible && <StatusPill message={statusMessage} />}
-      </Pressable>
+        {!isOverlayOpen && <StatusPill message={statusMessage} />}
+      </View>
     </ObserveErrorBoundary>
   );
 }

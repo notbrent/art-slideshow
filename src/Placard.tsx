@@ -4,7 +4,6 @@ import { SymbolView, type SFSymbol } from 'expo-symbols';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Animated,
-  Modal,
   Pressable,
   StyleSheet,
   Text,
@@ -97,12 +96,12 @@ function TvIcon({
   );
 }
 
-/** Compact scannable QR code rendered in pure React Native Views for "Send to Phone". */
-function QrCodeView({ url, size = 132 }: { url: string; size?: number }) {
+/** Compact scannable QR code rendered in pure React Native Views with ISO 4-module quiet zone. */
+function QrCodeView({ url, size = 148 }: { url: string; size?: number }) {
   const matrix = useMemo(() => generateQrMatrix(url), [url]);
   if (!matrix) return null;
   const n = matrix.length;
-  const quiet = 2;
+  const quiet = 4;
   const total = n + quiet * 2;
   const cell = Math.max(2, Math.floor(size / total));
   const actual = cell * total;
@@ -595,9 +594,6 @@ export function MuseumPlacard({
     onInteraction();
   };
 
-  const combinedCaptionX = Animated.add(orbitX, jitterX);
-  const combinedCaptionY = Animated.add(orbitY, jitterY);
-
   return (
     <>
       <Animated.View
@@ -609,7 +605,12 @@ export function MuseumPlacard({
           styles.placardWrap,
           {
             opacity: captionOpacity,
-            transform: [{ translateX: combinedCaptionX }, { translateY: combinedCaptionY }],
+            transform: [
+              { translateX: orbitX },
+              { translateX: jitterX },
+              { translateY: orbitY },
+              { translateY: jitterY },
+            ],
           },
         ]}
       >
@@ -637,23 +638,27 @@ export function MuseumPlacard({
         </GlassSurface>
       </Animated.View>
 
-      <Modal
-        transparent
-        animationType="none"
-        visible={isModalOpen}
-        onRequestClose={onDismiss}
-      >
-        <Animated.View
-          style={[
-            isExhibitions
-              ? styles.exhibitionsBackdrop
-              : panelLayout === 'sidebar'
-                ? styles.sidebarBackdrop
-                : styles.deckBackdrop,
-            { opacity: modalOpacity },
-          ]}
+      {/* In-tree focus-trapped overlay avoids tvOS Fabric Modal's native Back-dismiss desync bug. */}
+      {isModalOpen && (
+        <TVFocusGuideView
+          autoFocus
+          trapFocusUp
+          trapFocusDown
+          trapFocusLeft
+          trapFocusRight
+          style={styles.overlayLayer}
         >
-          <StatusPill message={toastMessage ?? null} />
+          <Animated.View
+            style={[
+              isExhibitions
+                ? styles.exhibitionsBackdrop
+                : panelLayout === 'sidebar'
+                  ? styles.sidebarBackdrop
+                  : styles.deckBackdrop,
+              { opacity: modalOpacity },
+            ]}
+          >
+            <StatusPill message={toastMessage ?? null} />
 
           {isExhibitions ? (
             <ExhibitionsOverlay
@@ -728,7 +733,7 @@ export function MuseumPlacard({
                         </Text>
                       </View>
                     </View>
-                    {curatorNote?.webUrl && <QrCodeView url={curatorNote.webUrl} size={132} />}
+                    {curatorNote?.webUrl && <QrCodeView url={curatorNote.webUrl} size={148} />}
                   </GlassSurface>
                 </TVFocusGuideView>
               )}
@@ -908,7 +913,7 @@ export function MuseumPlacard({
                     </Text>
                     {curatorNote?.webUrl && (
                       <View style={styles.sidebarQrWrap}>
-                        <QrCodeView url={curatorNote.webUrl} size={108} />
+                        <QrCodeView url={curatorNote.webUrl} size={124} />
                       </View>
                     )}
                   </View>
@@ -1000,8 +1005,9 @@ export function MuseumPlacard({
               </View>
             </GlassSurface>
           )}
-        </Animated.View>
-      </Modal>
+          </Animated.View>
+        </TVFocusGuideView>
+      )}
     </>
   );
 }
@@ -1201,6 +1207,14 @@ const styles = StyleSheet.create({
   drawerPillText: {
     fontSize: 15,
     fontWeight: '600',
+  },
+  overlayLayer: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 30,
   },
   exhibitionsBackdrop: {
     flex: 1,

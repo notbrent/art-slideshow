@@ -65,7 +65,7 @@ EXPO_PUBLIC_INTERVAL_SECONDS=15 bun run tvos
 ## Commands
 
 ```sh
-# Run all unit tests (47 tests)
+# Run all unit tests (55 tests)
 bun test
 
 # Typecheck
