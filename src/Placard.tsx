@@ -136,12 +136,14 @@ function QrCodeView({ url, size = 148 }: { url: string; size?: number }) {
 
 type PlacardProps = {
   entry: CatalogueEntry;
+  companion?: CatalogueEntry;
   roomTitle: string;
   frameLabel: string;
   collectionLabel: string;
   panelLayout: PanelLayout;
   autoCaption: boolean;
   mode: PlacardMode;
+  showCuratorNote: boolean;
   isFavorite: boolean;
   isHeld: boolean;
   lookCloser: boolean;
@@ -155,6 +157,7 @@ type PlacardProps = {
   authoredExhibitions: readonly AuthoredExhibition[];
   activeAuthoredShowTitle: string | null;
   recentEntries: readonly CatalogueEntry[];
+  favoritePreviewEntry?: CatalogueEntry | null;
   sessionDuration: SessionDuration;
   galleryHours: GalleryHoursMode;
   displayMode: TvDisplayModeInfo | null;
@@ -163,6 +166,7 @@ type PlacardProps = {
   totalPaintingsCount: number;
   favoriteCount: number;
   onDismiss: () => void;
+  onToggleCuratorNote: () => void;
   onCycleFrame: () => void;
   onOpenExhibitions: () => void;
   onSelectExhibition: (id: Exclude<ExhibitionId, 'all'>) => void;
@@ -468,12 +472,14 @@ function DrawerActionPill({
 
 export function MuseumPlacard({
   entry,
+  companion,
   roomTitle,
   frameLabel,
   collectionLabel,
   panelLayout,
   autoCaption,
   mode,
+  showCuratorNote,
   isFavorite,
   isHeld,
   lookCloser,
@@ -487,6 +493,7 @@ export function MuseumPlacard({
   authoredExhibitions,
   activeAuthoredShowTitle,
   recentEntries,
+  favoritePreviewEntry,
   sessionDuration,
   galleryHours,
   displayMode,
@@ -495,6 +502,7 @@ export function MuseumPlacard({
   totalPaintingsCount,
   favoriteCount,
   onDismiss,
+  onToggleCuratorNote,
   onCycleFrame,
   onOpenExhibitions,
   onSelectExhibition,
@@ -527,10 +535,13 @@ export function MuseumPlacard({
   const captionOpacity = useRef(new Animated.Value(0)).current;
   const modalOpacity = useRef(new Animated.Value(0)).current;
   const [focusHint, setFocusHint] = useState('Cycle museum frame style');
-  const [showCuratorNote, setShowCuratorNote] = useState(false);
   const [curatorNote, setCuratorNote] = useState<MuseumCuratorNote | null>(null);
 
   const artist = formatArtist(entry.artist);
+  const companionArtist = companion ? formatArtist(companion.artist).name : '';
+  const companionLine = companion
+    ? `Paired with ${companion.title || 'Untitled'}${companionArtist ? ` · ${companionArtist}` : ''}`
+    : null;
   const primaryArtistName = artistKey(entry.artist);
   const museumName = museumDisplayName(entry.source);
   const canFilterByArtist = Boolean(primaryArtistName && (artistWorkCount >= 2 || galleryFilters.artist));
@@ -551,8 +562,6 @@ export function MuseumPlacard({
         duration: 140,
         useNativeDriver: true,
       }).start();
-    } else {
-      setShowCuratorNote(false);
     }
   }, [isModalOpen, modalOpacity]);
 
@@ -625,6 +634,11 @@ export function MuseumPlacard({
             <Text style={styles.captionMeta} numberOfLines={1}>
               {subtitleParts.join('  ·  ')}
             </Text>
+            {companionLine && (
+              <Text style={styles.captionPaired} numberOfLines={1}>
+                {companionLine}
+              </Text>
+            )}
           </View>
           <View style={styles.captionRightCol}>
             {isFavorite && <TvIcon name="heart.fill" size={16} color="#d9bc88" />}
@@ -668,6 +682,7 @@ export function MuseumPlacard({
               authoredExhibitions={authoredExhibitions}
               activeAuthoredShowTitle={activeAuthoredShowTitle}
               recentEntries={recentEntries}
+              favoritePreviewEntry={favoritePreviewEntry}
               sessionDuration={sessionDuration}
               galleryHours={galleryHours}
               displayMode={displayMode}
@@ -759,6 +774,11 @@ export function MuseumPlacard({
                     <Text style={styles.deckMeta} numberOfLines={1}>
                       {deckMetaLine}
                     </Text>
+                    {companionLine && (
+                      <Text style={styles.deckPaired} numberOfLines={1}>
+                        {companionLine}
+                      </Text>
+                    )}
                   </View>
 
                   <View style={styles.deckActionsRow}>
@@ -802,7 +822,7 @@ export function MuseumPlacard({
                       active={showCuratorNote}
                       focusable={isFull}
                       onPress={() => {
-                        setShowCuratorNote((prev) => !prev);
+                        onToggleCuratorNote();
                         onInteraction();
                       }}
                       onFocus={() =>
@@ -878,7 +898,9 @@ export function MuseumPlacard({
 
               <View style={styles.deckFootRow}>
                 <Text style={styles.deckFootHint}>{focusHint}</Text>
-                <Text style={styles.deckFootClose}>Back to close</Text>
+                <Text style={styles.deckFootClose}>
+                  {showCuratorNote ? 'Back to hide note' : 'Back to close'}
+                </Text>
               </View>
             </View>
           ) : (
@@ -905,15 +927,48 @@ export function MuseumPlacard({
                   </Text>
                 )}
                 <Text style={styles.sidebarSource}>{`${museumName} · CC0`}</Text>
+                {companionLine && (
+                  <Text style={styles.sidebarPaired} numberOfLines={2}>
+                    {companionLine}
+                  </Text>
+                )}
 
                 {showCuratorNote && (
                   <View style={styles.sidebarNoteBox}>
-                    <Text style={styles.sidebarNoteText} numberOfLines={4}>
+                    <Text style={styles.sidebarNoteText} numberOfLines={3}>
                       {curatorNote?.summary ?? 'Loading museum note…'}
                     </Text>
                     {curatorNote?.webUrl && (
-                      <View style={styles.sidebarQrWrap}>
-                        <QrCodeView url={curatorNote.webUrl} size={124} />
+                      <View style={styles.sidebarQrRow}>
+                        <View style={styles.sidebarQrWrap}>
+                          <QrCodeView url={curatorNote.webUrl} size={112} />
+                        </View>
+                        <View style={styles.sidebarQrMeta}>
+                          <Text style={styles.sidebarQrEyebrow}>SEND TO PHONE</Text>
+                          <Text style={styles.sidebarQrHint}>
+                            Scan with iPhone Camera for museum record
+                          </Text>
+                          {canFilterByArtist && (
+                            <DrawerActionPill
+                              icon="person.crop.rectangle"
+                              label={
+                                galleryFilters.artist
+                                  ? 'Clear Artist'
+                                  : `More by ${primaryArtistName}`
+                              }
+                              active={Boolean(galleryFilters.artist)}
+                              focusable={isFull && showCuratorNote}
+                              onPress={onMoreByArtist}
+                              onFocus={() =>
+                                handleFocus(
+                                  galleryFilters.artist
+                                    ? 'Return to full gallery'
+                                    : `Browse works by ${primaryArtistName}`
+                                )
+                              }
+                            />
+                          )}
+                        </View>
                       </View>
                     )}
                   </View>
@@ -951,7 +1006,7 @@ export function MuseumPlacard({
                     value={showCuratorNote ? 'Hide' : 'Show'}
                     focusable={isFull}
                     onPress={() => {
-                      setShowCuratorNote((prev) => !prev);
+                      onToggleCuratorNote();
                       onInteraction();
                     }}
                     onFocus={() => handleFocus('Show curator note & scan QR on phone')}
@@ -1001,7 +1056,9 @@ export function MuseumPlacard({
                     onFocus={() => handleFocus('Hide artwork from gallery')}
                   />
                 </View>
-                <Text style={styles.sidebarCloseHint}>Back to close</Text>
+                <Text style={styles.sidebarCloseHint}>
+                  {showCuratorNote ? 'Back to hide note' : 'Back to close'}
+                </Text>
               </View>
             </GlassSurface>
           )}
@@ -1260,6 +1317,18 @@ const styles = StyleSheet.create({
     fontSize: 18,
     lineHeight: 24,
   },
+  deckPaired: {
+    color: 'rgba(241, 208, 150, 0.82)',
+    fontSize: 15,
+    lineHeight: 20,
+    marginTop: 3,
+  },
+  captionPaired: {
+    color: 'rgba(241, 208, 150, 0.72)',
+    fontSize: 14,
+    lineHeight: 19,
+    marginTop: 2,
+  },
   deckActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1389,6 +1458,12 @@ const styles = StyleSheet.create({
     fontSize: 14,
     marginTop: 8,
   },
+  sidebarPaired: {
+    color: 'rgba(241, 208, 150, 0.84)',
+    fontSize: 14,
+    lineHeight: 19,
+    marginTop: 6,
+  },
   sidebarNoteBox: {
     marginTop: 12,
     padding: 14,
@@ -1397,12 +1472,33 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   sidebarNoteText: {
-    color: 'rgba(238, 232, 222, 0.82)',
+    color: 'rgba(238, 232, 222, 0.84)',
     fontSize: 14,
     lineHeight: 20,
   },
+  sidebarQrRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
   sidebarQrWrap: {
-    alignSelf: 'flex-start',
+    flexShrink: 0,
+  },
+  sidebarQrMeta: {
+    flex: 1,
+    minWidth: 0,
+    gap: 6,
+  },
+  sidebarQrEyebrow: {
+    color: 'rgba(241, 208, 150, 0.86)',
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 1.4,
+  },
+  sidebarQrHint: {
+    color: 'rgba(226, 220, 210, 0.72)',
+    fontSize: 13,
+    lineHeight: 18,
   },
   sidebarList: {
     marginTop: 18,

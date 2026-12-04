@@ -62,9 +62,9 @@ export const EXHIBITION_LABELS: Record<ExhibitionId, string> = {
   favorites: 'Your Favorites',
 };
 
-export const MUSEUM_FILTERS: readonly MuseumFilter[] = ['all', 'cleveland', 'nga', 'smk', 'met'];
+export const MUSEUM_FILTERS: readonly MuseumFilter[] = ['all', 'cleveland', 'nga', 'met'];
 export const MUSEUM_FILTER_LABELS: Record<MuseumFilter, string> = {
-  all: 'All (4)',
+  all: 'All (3)',
   ...MUSEUM_SHORT_NAMES,
 };
 

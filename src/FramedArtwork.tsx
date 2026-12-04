@@ -14,6 +14,7 @@ const PAPER_GRAIN = require('../assets/textures/paper-grain.png');
 const LINEN_WEAVE = require('../assets/textures/linen-weave.png');
 const GALLERY_VIGNETTE = require('../assets/textures/gallery-vignette.png');
 const SALON_SPOTLIGHT = require('../assets/textures/salon-spotlight.png');
+const AMBIENT_RADIAL = require('../assets/textures/ambient-radial.png');
 
 const RAIL_TEXTURES: Record<RailMaterial, { h: number; v: number; edgeHighlight: string }> = {
   walnut: {
@@ -140,35 +141,51 @@ function FastAmbientBackdrop({
   if (entry.palette && entry.palette.length === 3) {
     const [dom, sec, acc] = entry.palette;
     return (
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: dom }]}>
-        <View
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#060607' }]}>
+        {/* Smooth dithered Gaussian radial washes (zero hard circular edges or 8-bit banding) */}
+        <RNImage
+          source={AMBIENT_RADIAL}
+          resizeMode="stretch"
+          tintColor={dom}
           style={{
             position: 'absolute',
-            top: '-10%',
-            left: '-12%',
-            width: '74%',
-            height: '86%',
-            borderRadius: 900,
-            backgroundColor: sec,
-            opacity: 0.54,
+            top: '-22%',
+            left: '-14%',
+            width: '128%',
+            height: '144%',
+            opacity: 0.62,
           }}
         />
-        <View
+        <RNImage
+          source={AMBIENT_RADIAL}
+          resizeMode="stretch"
+          tintColor={sec}
           style={{
             position: 'absolute',
-            bottom: '-16%',
-            right: '-10%',
-            width: '68%',
-            height: '80%',
-            borderRadius: 900,
-            backgroundColor: acc,
-            opacity: 0.34,
+            top: '-28%',
+            left: '-24%',
+            width: '104%',
+            height: '116%',
+            opacity: 0.44,
+          }}
+        />
+        <RNImage
+          source={AMBIENT_RADIAL}
+          resizeMode="stretch"
+          tintColor={acc}
+          style={{
+            position: 'absolute',
+            bottom: '-30%',
+            right: '-22%',
+            width: '96%',
+            height: '108%',
+            opacity: 0.30,
           }}
         />
         <View
           style={[
             StyleSheet.absoluteFill,
-            { backgroundColor: 'rgba(0, 0, 0, 0.32)' },
+            { backgroundColor: 'rgba(0, 0, 0, 0.28)' },
           ]}
         />
       </View>

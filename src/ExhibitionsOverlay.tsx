@@ -50,7 +50,7 @@ type ExhibitionCardSpec = {
   id: Exclude<ExhibitionId, 'all'>;
   title: string;
   subtitle: string;
-  thumb: number;
+  thumb: number | string | null;
   hint: string;
   warmTint?: boolean;
 };
@@ -61,6 +61,7 @@ type ExhibitionsOverlayProps = {
   authoredExhibitions: readonly AuthoredExhibition[];
   activeAuthoredShowTitle: string | null;
   recentEntries: readonly CatalogueEntry[];
+  favoritePreviewEntry?: CatalogueEntry | null;
   sessionDuration: SessionDuration;
   galleryHours: GalleryHoursMode;
   displayMode: TvDisplayModeInfo | null;
@@ -208,12 +209,22 @@ function ExhibitionCard({
           focused && styles.cardFocused,
         ]}
       >
-        <Image
-          source={spec.thumb}
-          contentFit="cover"
-          style={[styles.cardImage, spec.warmTint && styles.cardImageDim]}
-        />
-        {spec.warmTint && <View pointerEvents="none" style={styles.cardWarmWash} />}
+        {spec.thumb !== null ? (
+          <Image
+            source={spec.thumb}
+            contentFit="cover"
+            style={[styles.cardImage, spec.warmTint && styles.cardImageDim]}
+          />
+        ) : (
+          <View pointerEvents="none" style={styles.cardFavoritesEmpty}>
+            <View style={styles.cardFavoritesHalo}>
+              <TabIcon name="heart.fill" color="rgba(241, 208, 150, 0.86)" size={38} />
+            </View>
+          </View>
+        )}
+        {spec.warmTint && spec.thumb !== null && (
+          <View pointerEvents="none" style={styles.cardWarmWash} />
+        )}
         <View pointerEvents="none" style={styles.cardGradient}>
           {active && (
             <View style={styles.activeBadge}>
@@ -402,6 +413,7 @@ export function ExhibitionsOverlay({
   authoredExhibitions,
   activeAuthoredShowTitle,
   recentEntries,
+  favoritePreviewEntry,
   sessionDuration,
   galleryHours,
   displayMode,
@@ -444,7 +456,7 @@ export function ExhibitionsOverlay({
       title: 'Impressionist Light',
       subtitle: 'NGA · Met · CMA',
       thumb: THUMB_MONET,
-      hint: 'Sunlit Impressionist & early modern paintings across four museums',
+      hint: 'Sunlit Impressionist & early modern paintings across three museums',
     },
     {
       id: 'evening-nocturnes',
@@ -463,9 +475,9 @@ export function ExhibitionsOverlay({
     {
       id: 'nordic-dutch-seas',
       title: 'Nordic & Dutch Seas',
-      subtitle: 'SMK · NGA · 1600–1900',
+      subtitle: 'NGA · CMA · 1600–1900',
       thumb: THUMB_PISSARRO,
-      hint: 'Danish Golden Age, Dutch masters & coastal seascapes',
+      hint: 'Dutch Golden Age masters, Nordic light & coastal seascapes',
     },
     {
       id: 'favorites',
@@ -474,7 +486,9 @@ export function ExhibitionsOverlay({
         favoriteCount > 0
           ? `${favoriteCount} Saved ${favoriteCount === 1 ? 'Work' : 'Works'}`
           : 'Save with ♥',
-      thumb: THUMB_MONET,
+      thumb: favoritePreviewEntry
+        ? (favoritePreviewEntry.localSource ?? getThumbnailUrl(favoritePreviewEntry))
+        : null,
       warmTint: true,
       hint:
         favoriteCount > 0
@@ -499,7 +513,7 @@ export function ExhibitionsOverlay({
       ? `Artist: ${filters.artist} · ${matchingCount.toLocaleString()}`
       : isFiltered
         ? `${matchingCount.toLocaleString()} matching ${matchingCount === 1 ? 'work' : 'works'}`
-        : `${totalPaintingsCount.toLocaleString()} CC0 paintings · 4 museums`;
+        : `${totalPaintingsCount.toLocaleString()} CC0 paintings · 3 museums`;
 
   const displaySummary =
     displayMode?.displayState === 'hdr'
@@ -703,7 +717,7 @@ export function ExhibitionsOverlay({
                   icon="building.columns"
                   label="Museum"
                   value={MUSEUM_FILTER_LABELS[filters.museum]}
-                  description="Cleveland, NGA, SMK Denmark, or The Met"
+                  description="Cleveland, National Gallery, or The Met"
                   active={filters.museum !== 'all'}
                   focusable={visible}
                   onPress={onCycleMuseum}
@@ -919,8 +933,6 @@ const styles = StyleSheet.create({
   },
   tabBody: {
     gap: 20,
-    minHeight: 314,
-    justifyContent: 'flex-end',
   },
   rowGuide: {
     width: '100%',
@@ -967,6 +979,28 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     backgroundColor: 'rgba(92, 64, 28, 0.24)',
+  },
+  cardFavoritesEmpty: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingBottom: 42,
+    experimental_backgroundImage:
+      'radial-gradient(circle at 50% 38%, rgba(241, 208, 150, 0.16) 0%, rgba(28, 25, 22, 0.92) 72%)',
+  },
+  cardFavoritesHalo: {
+    width: 76,
+    height: 76,
+    borderRadius: 38,
+    backgroundColor: 'rgba(241, 208, 150, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(241, 208, 150, 0.28)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   cardGradient: {
     position: 'absolute',

@@ -205,6 +205,9 @@ function ArtSlideshowApp() {
   const [placardMode, setPlacardMode] = useState<PlacardMode>('hidden');
   const placardModeRef = useRef<PlacardMode>('hidden');
   placardModeRef.current = placardMode;
+  const [showCuratorNote, setShowCuratorNote] = useState(false);
+  const showCuratorNoteRef = useRef(false);
+  showCuratorNoteRef.current = showCuratorNote;
   const [placardJitter, setPlacardJitter] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [toast, setToast] = useState<string | null>(null);
   const [loadingSlow, setLoadingSlow] = useState(false);
@@ -988,13 +991,25 @@ function ArtSlideshowApp() {
     };
   }, [canStartPlayback, checkDisplayMode, flushExposureTelemetry, forceKeepAwake]);
 
+  // Collapse Curator's Note drawer whenever leaving the full placard mode.
+  useEffect(() => {
+    if (placardMode !== 'full') {
+      setShowCuratorNote(false);
+    }
+  }, [placardMode]);
+
   const dismissModal = useCallback(() => {
     if (placardModeRef.current === 'exhibitions') {
       showPlacard('full');
       return;
     }
+    if (showCuratorNoteRef.current) {
+      setShowCuratorNote(false);
+      resetPlacardIdleTimer();
+      return;
+    }
     hidePlacard();
-  }, [hidePlacard, showPlacard]);
+  }, [hidePlacard, resetPlacardIdleTimer, showPlacard]);
 
   // Unified Menu/Back handler (enabled via TVEventControl.enableTVMenuKey whenever an overlay or Look Closer is active).
   useEffect(() => {
@@ -1105,7 +1120,12 @@ function ArtSlideshowApp() {
       prefsRef.current = { ...prefsRef.current, frameMode: next };
       savePreferences(prefsRef.current);
       const index = FRAME_MODES.indexOf(next) + 1;
-      showToast(`Frame: ${FRAME_MODE_LABELS[next]} (${index}/${FRAME_MODES.length})`);
+      const displayed = controller.getDisplayed();
+      if (next === 'fill-screen' && displayed && displayed.layout.kind !== 'fill-screen') {
+        showToast(`Frame: 16:9 Fill · portrait kept uncropped (${index}/${FRAME_MODES.length})`);
+      } else {
+        showToast(`Frame: ${FRAME_MODE_LABELS[next]} (${index}/${FRAME_MODES.length})`);
+      }
     },
     [showToast]
   );
@@ -1408,6 +1428,16 @@ function ArtSlideshowApp() {
     ? slots.incoming
     : slots.current;
   const isCurrentFavorite = activeEntry ? favoriteIds.includes(activeEntry.entry.id) : false;
+  const favoritePreviewEntry = useMemo(() => {
+    const hiddenSet = new Set(prefsRef.current?.hiddenIds ?? []);
+    for (let i = favoriteIds.length - 1; i >= 0; i -= 1) {
+      const id = favoriteIds[i];
+      if (hiddenSet.has(id)) continue;
+      const found = CATALOGUE_BY_ID.get(id);
+      if (found) return found;
+    }
+    return null;
+  }, [favoriteIds]);
   const activeArtistCount = activeEntry
     ? (controllerRef.current?.countByArtist(artistKey(activeEntry.entry.artist)) ?? 0)
     : 0;
@@ -1486,12 +1516,14 @@ function ArtSlideshowApp() {
         {activeEntry && !ended && !hdrWarningVisible && (
           <MuseumPlacard
             entry={activeEntry.entry}
+            companion={activeEntry.companion}
             roomTitle={activeEntry.roomTitle}
             frameLabel={FRAME_MODE_LABELS[frameMode]}
             collectionLabel={activeAuthoredShowTitle ?? summarizeGalleryFilters(galleryFilters)}
             panelLayout={panelLayout}
             autoCaption={autoCaption}
             mode={placardMode}
+            showCuratorNote={showCuratorNote}
             isFavorite={isCurrentFavorite}
             isHeld={held}
             lookCloser={lookCloser}
@@ -1505,6 +1537,7 @@ function ArtSlideshowApp() {
             authoredExhibitions={authoredExhibitions}
             activeAuthoredShowTitle={activeAuthoredShowTitle}
             recentEntries={recentEntries}
+            favoritePreviewEntry={favoritePreviewEntry}
             sessionDuration={sessionDuration}
             galleryHours={galleryHours}
             displayMode={displayMode}
@@ -1513,6 +1546,7 @@ function ArtSlideshowApp() {
             totalPaintingsCount={TOTAL_COLOR_PAINTINGS}
             favoriteCount={favoriteIds.length}
             onDismiss={dismissModal}
+            onToggleCuratorNote={() => setShowCuratorNote((prev) => !prev)}
             onCycleFrame={() => {
               resetPlacardIdleTimer();
               cycleFrameMode('next');

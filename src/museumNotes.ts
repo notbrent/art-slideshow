@@ -35,8 +35,11 @@ export async function fetchMuseumCuratorNote(
   if (cached) return cached;
 
   const webUrl = getMuseumWebUrl(entry);
+  const formattedTechnique = entry.technique
+    ? entry.technique.charAt(0).toUpperCase() + entry.technique.slice(1)
+    : undefined;
   const fallbackSummary =
-    [entry.technique, entry.style, entry.date].filter(Boolean).join(' · ') ||
+    [formattedTechnique, entry.style, entry.date].filter(Boolean).join(' · ') ||
     'Public domain museum masterpiece';
 
   if (entry.source === 'nga') {
