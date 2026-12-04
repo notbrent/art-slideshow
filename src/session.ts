@@ -15,10 +15,10 @@ export function shuffledOrder(count: number, random: Random = Math.random): numb
 export type Placement = { left: number; top: number; width: number; height: number };
 
 /** Smallest size, as a fraction of the fitted size, that an image is shown at. */
-export const MIN_PLACEMENT_SCALE = 0.94;
+export const MIN_PLACEMENT_SCALE = 0.985;
 
-/** Maximum random shift around center, as a fraction of each screen dimension (±3% = 6% total travel). */
-export const MAX_CENTER_JITTER = 0.03;
+/** Maximum random shift around center, as a fraction of each screen dimension (±0.5% ≈ ±10px on 1080p for subtle OLED pixel shift without visible off-centering). */
+export const MAX_CENTER_JITTER = 0.005;
 
 /**
  * Parses an interval in seconds (e.g. from EXPO_PUBLIC_INTERVAL_SECONDS) into milliseconds.

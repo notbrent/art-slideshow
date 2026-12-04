@@ -378,10 +378,15 @@ test('setFrameMode re-computes active layout immediately, setCollectionFilter fi
   ]);
   h.controller.start();
   h.controller.onDisplay(h.slots.current!.requestId);
-  expect(h.slots.current?.layout.kind).toBe('mat');
+  expect(h.slots.current?.layout.kind).toBe('ambient-glow');
 
-  h.controller.setFrameMode('slim-gallery');
-  expect(h.slots.current?.layout.kind).toBe('slim-frame');
+  h.controller.setFrameMode('walnut-floater');
+  expect(h.slots.current?.layout.kind).toBe('floater');
+
+  h.controller.setFrameMode('full-bleed');
+  h.controller.setResizeMode('cover');
+  expect(h.slots.current?.layout.kind).toBe('full-bleed');
+  expect(h.slots.current?.layout.contentFit).toBe('cover');
 
   // Switching to prints-drawings while viewing a Painting immediately advances to a matching Print.
   expect(h.controller.setCollectionFilter('prints-drawings')).toBe(1);

@@ -4,10 +4,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Animated,
   AppState,
+  BackHandler,
   PixelRatio,
   Pressable,
   StyleSheet,
-  TVEventControl,
   useTVEventHandler,
   useWindowDimensions,
 } from 'react-native';
@@ -23,11 +23,16 @@ import {
   type CollectionFilter,
 } from './src/curation';
 import {
+  DEFAULT_RESIZE_MODE,
   FRAME_MODES,
   FRAME_MODE_LABELS,
   nextFrameMode,
+  nextResizeMode,
   previousFrameMode,
+  RESIZE_MODES,
+  RESIZE_MODE_LABELS,
   type FrameMode,
+  type ResizeMode,
 } from './src/frame';
 import { FramedArtwork } from './src/FramedArtwork';
 import { MuseumPlacard, StatusPill, type PlacardMode } from './src/Placard';
@@ -96,6 +101,7 @@ export default function App() {
 
   const timeProfile = getTimeOfDayProfile(new Date().getHours());
   const initialMode: FrameMode = prefsRef.current.frameMode ?? timeProfile.defaultFrameMode;
+  const initialResizeMode: ResizeMode = prefsRef.current.resizeMode ?? DEFAULT_RESIZE_MODE;
   const initialCollectionFilter: CollectionFilter =
     prefsRef.current.collectionFilter ?? DEFAULT_COLLECTION_FILTER;
 
@@ -106,6 +112,7 @@ export default function App() {
   const [ended, setEnded] = useState(false);
   const [held, setHeld] = useState(false);
   const [frameMode, setFrameModeState] = useState<FrameMode>(initialMode);
+  const [resizeMode, setResizeModeState] = useState<ResizeMode>(initialResizeMode);
   const [collectionFilter, setCollectionFilterState] = useState<CollectionFilter>(initialCollectionFilter);
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() => prefsRef.current!.favoriteIds);
   const [placardMode, setPlacardMode] = useState<PlacardMode>('hidden');
@@ -143,7 +150,9 @@ export default function App() {
 
   const showPlacard = useCallback((mode: 'caption' | 'full') => {
     clearTimeout(placardTimer.current);
-    setPlacardJitterX(Math.round((Math.random() * 2 - 1) * 28));
+    // Keep the interactive full placard strictly centered (zero horizontal shift);
+    // only vary subtle horizontal offset on the brief auto-caption for OLED wear safety.
+    setPlacardJitterX(mode === 'caption' ? Math.round((Math.random() * 2 - 1) * 28) : 0);
     placardModeRef.current = mode;
     setPlacardMode(mode);
     const duration = mode === 'full' ? PLACARD_DURATION_MS : CAPTION_DURATION_MS;
@@ -274,6 +283,7 @@ export default function App() {
         hiddenIds: new Set(prefs.hiddenIds),
         seenIds: new Set(prefs.seenIds),
         initialFrameMode: initialMode,
+        initialResizeMode,
         initialCollectionFilter,
       }
     );
@@ -303,15 +313,15 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (placardMode === 'full') {
-      TVEventControl.enableTVMenuKey();
-    } else {
-      TVEventControl.disableTVMenuKey();
-    }
-    return () => {
-      TVEventControl.disableTVMenuKey();
-    };
-  }, [placardMode]);
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (placardModeRef.current === 'full') {
+        hidePlacard();
+        return true;
+      }
+      return false;
+    });
+    return () => subscription.remove();
+  }, [hidePlacard]);
 
   const toggleHoldCurrent = useCallback(() => {
     const controller = controllerRef.current;
@@ -359,6 +369,18 @@ export default function App() {
     [showToast]
   );
 
+  const cycleResizeMode = useCallback(() => {
+    const controller = controllerRef.current;
+    if (!controller || !prefsRef.current) return;
+    const next = nextResizeMode(controller.getResizeMode());
+    controller.setResizeMode(next);
+    setResizeModeState(next);
+    prefsRef.current = { ...prefsRef.current, resizeMode: next };
+    savePreferences(prefsRef.current);
+    const index = RESIZE_MODES.indexOf(next) + 1;
+    showToast(`Resize: ${RESIZE_MODE_LABELS[next]} (${index}/${RESIZE_MODES.length})`);
+  }, [showToast]);
+
   const cycleCollectionFilter = useCallback(() => {
     const controller = controllerRef.current;
     if (!controller || !prefsRef.current) return;
@@ -386,10 +408,13 @@ export default function App() {
   }, [showPlacard]);
 
   const refreshFullPlacard = useCallback(() => {
-    if (placardModeRef.current === 'full') {
-      showPlacard('full');
-    }
-  }, [showPlacard]);
+    if (placardModeRef.current !== 'full') return;
+    clearTimeout(placardTimer.current);
+    placardTimer.current = setTimeout(() => {
+      placardModeRef.current = 'hidden';
+      setPlacardMode('hidden');
+    }, PLACARD_DURATION_MS);
+  }, []);
 
   useTVEventHandler((event) => {
     // Ignore key-down events (0) so discrete actions do not fire twice.
@@ -489,13 +514,20 @@ export default function App() {
           entry={activeEntry.entry}
           roomTitle={activeEntry.roomTitle}
           frameLabel={FRAME_MODE_LABELS[frameMode]}
+          resizeLabel={RESIZE_MODE_LABELS[resizeMode]}
           collectionLabel={COLLECTION_FILTER_LABELS[collectionFilter]}
           mode={placardMode}
           isFavorite={favoriteIds.includes(activeEntry.entry.id)}
           isHeld={held}
           jitterX={placardJitterX}
+          toastMessage={toast}
+          onDismiss={hidePlacard}
           onCycleFrame={() => {
             cycleFrameMode('next');
+            refreshFullPlacard();
+          }}
+          onCycleResize={() => {
+            cycleResizeMode();
             refreshFullPlacard();
           }}
           onCycleCollection={() => {
@@ -515,7 +547,7 @@ export default function App() {
         />
       )}
 
-      <StatusPill message={toast} />
+      {placardMode !== 'full' && <StatusPill message={toast} />}
     </Pressable>
   );
 }

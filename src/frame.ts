@@ -1,47 +1,102 @@
 import { fitScale, type Size } from './catalogue';
-import { placement, type Placement } from './session';
+import { MAX_CENTER_JITTER, MIN_PLACEMENT_SCALE, placement, type Placement } from './session';
 
 export type FrameMode =
+  | 'ambient-glow'
+  | 'walnut-floater'
+  | 'oak-linen'
+  | 'brushed-brass'
+  | 'salon-wall'
   | 'obsidian-mat'
-  | 'warm-museum-mat'
-  | 'shadow-box'
-  | 'double-mat'
-  | 'gallery-wall'
-  | 'slim-gallery'
-  | 'floating-canvas'
   | 'full-bleed';
 
 export const FRAME_MODES: readonly FrameMode[] = [
+  'ambient-glow',
+  'walnut-floater',
+  'oak-linen',
+  'brushed-brass',
+  'salon-wall',
   'obsidian-mat',
-  'warm-museum-mat',
-  'shadow-box',
-  'double-mat',
-  'gallery-wall',
-  'slim-gallery',
-  'floating-canvas',
   'full-bleed',
 ];
 
 export const FRAME_MODE_LABELS: Record<FrameMode, string> = {
+  'ambient-glow': 'Ambient Glow',
+  'walnut-floater': 'Walnut Floater',
+  'oak-linen': 'White Oak & Linen',
+  'brushed-brass': 'Brushed Brass',
+  'salon-wall': 'Museum Salon Wall',
   'obsidian-mat': 'Obsidian Mat',
-  'warm-museum-mat': 'Warm Museum Mat',
-  'shadow-box': 'Shadow Box',
-  'double-mat': 'Double Mat',
-  'gallery-wall': 'Gallery Wall',
-  'slim-gallery': 'Slim Gallery Frame',
-  'floating-canvas': 'Floating on Black',
-  'full-bleed': 'Full Bleed',
+  'full-bleed': 'Full Screen',
 };
 
-/** Maps legacy saved frame mode IDs cleanly onto the modern architectural styles. */
+export type ResizeMode = 'contain' | 'smart-cover' | 'cover' | 'stretch';
+
+export const RESIZE_MODES: readonly ResizeMode[] = ['contain', 'smart-cover', 'cover', 'stretch'];
+
+export const DEFAULT_RESIZE_MODE: ResizeMode = 'contain';
+
+export const RESIZE_MODE_LABELS: Record<ResizeMode, string> = {
+  contain: 'Fit',
+  'smart-cover': 'Smart Fill',
+  cover: 'Cover',
+  stretch: 'Stretch',
+};
+
+export function nextResizeMode(current: ResizeMode): ResizeMode {
+  const idx = RESIZE_MODES.indexOf(current);
+  return RESIZE_MODES[(idx + 1) % RESIZE_MODES.length];
+}
+
+export type ImageContentFit = 'contain' | 'cover' | 'fill';
+export type ImageFocalPoint = 'center' | 'upper';
+
+/** Minimum aspect ratio (width/height) for Smart Fill to crop edge-to-edge instead of fitting whole. */
+export const SMART_COVER_MIN_ASPECT = 1.15;
+
+export function resolveResizeBehavior(
+  image: Size,
+  resizeMode: ResizeMode
+): { contentFit: ImageContentFit; focalPoint: ImageFocalPoint; fillsAperture: boolean } {
+  const aspect = image.height > 0 ? image.width / image.height : 1;
+  const isPortrait = aspect < 0.95;
+
+  if (resizeMode === 'contain') {
+    return { contentFit: 'contain', focalPoint: 'center', fillsAperture: false };
+  }
+  if (resizeMode === 'stretch') {
+    return { contentFit: 'fill', focalPoint: 'center', fillsAperture: true };
+  }
+  if (resizeMode === 'smart-cover') {
+    if (aspect >= SMART_COVER_MIN_ASPECT) {
+      return { contentFit: 'cover', focalPoint: 'center', fillsAperture: true };
+    }
+    return { contentFit: 'contain', focalPoint: 'center', fillsAperture: false };
+  }
+  // 'cover': fill edge-to-edge; bias portrait crops toward the upper third so faces stay framed.
+  return {
+    contentFit: 'cover',
+    focalPoint: isPortrait ? 'upper' : 'center',
+    fillsAperture: true,
+  };
+}
+
+/** Maps legacy saved frame mode IDs cleanly onto the current curated frame collection. */
 export const LEGACY_FRAME_MODE_MAP: Record<string, FrameMode> = {
   'dark-gallery': 'obsidian-mat',
-  'gilded-museum': 'double-mat',
-  'warm-wood': 'warm-museum-mat',
-  'museum-wall': 'gallery-wall',
-  floating: 'floating-canvas',
-  'floating-wood': 'slim-gallery',
-  'daytime-mat': 'warm-museum-mat',
+  'linen-mat': 'oak-linen',
+  'warm-museum-mat': 'oak-linen',
+  'shadow-box': 'walnut-floater',
+  'double-mat': 'oak-linen',
+  'gallery-wall': 'salon-wall',
+  'slim-gallery': 'brushed-brass',
+  'floating-canvas': 'ambient-glow',
+  'gilded-museum': 'brushed-brass',
+  'warm-wood': 'walnut-floater',
+  'museum-wall': 'salon-wall',
+  floating: 'walnut-floater',
+  'floating-wood': 'oak-linen',
+  'daytime-mat': 'oak-linen',
   minimal: 'full-bleed',
 };
 
@@ -56,25 +111,31 @@ export function previousFrameMode(current: FrameMode): FrameMode {
   return FRAME_MODES[(safeIdx - 1 + FRAME_MODES.length) % FRAME_MODES.length];
 }
 
+export type SurfaceKind = 'paper' | 'linen';
+export type RailMaterial = 'walnut' | 'oak' | 'brass';
+
 export type MatStyle = {
   id: string;
-  /** Primary archival cotton-rag mat or gallery wall fill color. */
+  /** Primary archival mat or gallery wall fill color. */
   matColor: string;
-  /** Subtle tactile paper-grain overlay opacity (0..1). */
+  /** Surface texture family: subtle cotton-rag paper or woven Belgian linen. */
+  surfaceKind: SurfaceKind;
+  /** Tactile texture overlay opacity (0..1). */
   grainOpacity: number;
-  /** Subtle overhead gallery spotlight vignette opacity (0..1). */
+  /** Overhead gallery spotlight/vignette opacity (0..1). */
   vignetteOpacity: number;
-  /** Crisp 1px architectural inner cut line around the artwork opening. */
+  /** Whether to use the warm 3000K museum salon track spotlight cone. */
+  useSalonSpotlight?: boolean;
+  /** Crisp inner cut line color around the artwork opening. */
   cutLineColor: string;
+  /** Optional 8-ply conservation bevel core colors (light lower/right catch + shaded upper/left cut). */
+  bevelCoreLight?: string;
+  bevelCoreShadow?: string;
   /** Recessed shadow depth cast by the mat onto the artwork. */
   recessDepth: 'subtle' | 'deep';
-  /** Optional contrasting flat inner mat slip color (double-mat mode). */
-  innerMatColor?: string;
-  /** Optional thin hairline divider between outer mat and inner mat slip. */
-  innerMatLineColor?: string;
-  /** Optional flat architectural gallery rail color (slim-gallery mode — uniform, zero fake 45° miters). */
-  railColor?: string;
-  /** Optional surrounding gallery wall color for floating/wall layouts (defaults to pure `#000` black). */
+  /** Textured moulding rail material (walnut hardwood, oiled white oak, or brushed satin brass). */
+  railMaterial?: RailMaterial;
+  /** Surrounding gallery wall color for framed or wall-hung layouts. */
   wallColor?: string;
 };
 
@@ -82,259 +143,243 @@ export type MatStyle = {
 export const OBSIDIAN_MAT_STYLES: readonly MatStyle[] = [
   {
     id: 'obsidian-charcoal',
-    matColor: '#1b1a19',
+    matColor: '#1a1918',
+    surfaceKind: 'paper',
     grainOpacity: 0.34,
     vignetteOpacity: 0.72,
-    cutLineColor: 'rgba(255, 255, 255, 0.08)',
-    recessDepth: 'subtle',
+    cutLineColor: 'rgba(255, 255, 255, 0.09)',
+    recessDepth: 'deep',
   },
   {
     id: 'warm-graphite',
     matColor: '#211f1d',
+    surfaceKind: 'paper',
     grainOpacity: 0.34,
     vignetteOpacity: 0.72,
-    cutLineColor: 'rgba(255, 248, 236, 0.08)',
-    recessDepth: 'subtle',
+    cutLineColor: 'rgba(255, 248, 236, 0.09)',
+    recessDepth: 'deep',
   },
   {
     id: 'midnight-slate',
-    matColor: '#191d22',
+    matColor: '#181c22',
+    surfaceKind: 'paper',
     grainOpacity: 0.32,
     vignetteOpacity: 0.74,
-    cutLineColor: 'rgba(230, 240, 255, 0.08)',
-    recessDepth: 'subtle',
+    cutLineColor: 'rgba(230, 240, 255, 0.09)',
+    recessDepth: 'deep',
   },
   {
     id: 'deep-umber',
     matColor: '#1f1b18',
+    surfaceKind: 'paper',
     grainOpacity: 0.34,
     vignetteOpacity: 0.74,
-    cutLineColor: 'rgba(255, 244, 228, 0.08)',
-    recessDepth: 'subtle',
+    cutLineColor: 'rgba(255, 244, 228, 0.09)',
+    recessDepth: 'deep',
   },
 ];
 
-/** Samsung-The-Frame-inspired archival cotton-rag museum paper mats (zero fake outer border). */
-export const WARM_MUSEUM_MAT_STYLES: readonly MatStyle[] = [
+/** Contemporary gallery American Walnut floater frames with a genuine recessed black shadow gap. */
+export const WALNUT_FLOATER_STYLES: readonly MatStyle[] = [
   {
-    id: 'antique-ivory',
-    matColor: '#d6cfc2',
-    grainOpacity: 0.52,
-    vignetteOpacity: 0.55,
-    cutLineColor: 'rgba(52, 46, 38, 0.24)',
-    recessDepth: 'subtle',
-  },
-  {
-    id: 'warm-linen',
-    matColor: '#cbc3b4',
-    grainOpacity: 0.55,
-    vignetteOpacity: 0.58,
-    cutLineColor: 'rgba(48, 42, 35, 0.24)',
-    recessDepth: 'subtle',
-  },
-  {
-    id: 'gallery-stone',
-    matColor: '#c2bdb4',
-    grainOpacity: 0.5,
-    vignetteOpacity: 0.58,
-    cutLineColor: 'rgba(42, 40, 38, 0.24)',
-    recessDepth: 'subtle',
-  },
-  {
-    id: 'soft-parchment',
-    matColor: '#dfd8cb',
-    grainOpacity: 0.48,
-    vignetteOpacity: 0.52,
-    cutLineColor: 'rgba(56, 50, 42, 0.22)',
-    recessDepth: 'subtle',
-  },
-];
-
-/** Deep sculptural shadow-box mats — real depth from architectural recess shadow, zero cartoon borders. */
-export const SHADOW_BOX_STYLES: readonly MatStyle[] = [
-  {
-    id: 'shadow-warm-stone',
-    matColor: '#bcb6aa',
-    grainOpacity: 0.52,
-    vignetteOpacity: 0.68,
-    cutLineColor: 'rgba(35, 32, 28, 0.32)',
+    id: 'walnut-on-warm-plaster',
+    wallColor: '#1e1c1a',
+    matColor: '#090807',
+    railMaterial: 'walnut',
+    surfaceKind: 'paper',
+    grainOpacity: 0.28,
+    vignetteOpacity: 0.85,
+    useSalonSpotlight: true,
+    cutLineColor: 'rgba(255, 246, 230, 0.10)',
     recessDepth: 'deep',
   },
   {
-    id: 'shadow-gallery-charcoal',
-    matColor: '#252423',
-    grainOpacity: 0.38,
+    id: 'walnut-on-gallery-stone',
+    wallColor: '#262421',
+    matColor: '#080807',
+    railMaterial: 'walnut',
+    surfaceKind: 'paper',
+    grainOpacity: 0.30,
     vignetteOpacity: 0.82,
-    cutLineColor: 'rgba(255, 255, 255, 0.10)',
+    useSalonSpotlight: true,
+    cutLineColor: 'rgba(255, 246, 230, 0.10)',
     recessDepth: 'deep',
   },
   {
-    id: 'shadow-oatmeal',
-    matColor: '#cec7ba',
-    grainOpacity: 0.5,
-    vignetteOpacity: 0.65,
-    cutLineColor: 'rgba(40, 36, 30, 0.28)',
+    id: 'walnut-on-deep-charcoal',
+    wallColor: '#151413',
+    matColor: '#060606',
+    railMaterial: 'walnut',
+    surfaceKind: 'paper',
+    grainOpacity: 0.24,
+    vignetteOpacity: 0.82,
+    useSalonSpotlight: true,
+    cutLineColor: 'rgba(255, 246, 230, 0.10)',
+    recessDepth: 'deep',
+  },
+];
+
+/** Scandinavian oiled White Oak hardwood frames paired with woven Belgian linen mats & 8-ply bevel cuts. */
+export const OAK_LINEN_STYLES: readonly MatStyle[] = [
+  {
+    id: 'oak-warm-linen',
+    wallColor: '#1d1b19',
+    matColor: '#d7cfc1',
+    railMaterial: 'oak',
+    surfaceKind: 'linen',
+    grainOpacity: 0.56,
+    vignetteOpacity: 0.78,
+    useSalonSpotlight: true,
+    cutLineColor: 'rgba(48, 42, 34, 0.28)',
+    bevelCoreLight: '#efeae0',
+    bevelCoreShadow: '#9e9586',
     recessDepth: 'deep',
   },
   {
-    id: 'shadow-slate',
-    matColor: '#292e34',
+    id: 'oak-antique-ivory',
+    wallColor: '#21201e',
+    matColor: '#e0d9cc',
+    railMaterial: 'oak',
+    surfaceKind: 'linen',
+    grainOpacity: 0.52,
+    vignetteOpacity: 0.76,
+    useSalonSpotlight: true,
+    cutLineColor: 'rgba(52, 46, 38, 0.26)',
+    bevelCoreLight: '#f4efe6',
+    bevelCoreShadow: '#a8a092',
+    recessDepth: 'deep',
+  },
+  {
+    id: 'oak-flax-oatmeal',
+    wallColor: '#191a1c',
+    matColor: '#ccc3b3',
+    railMaterial: 'oak',
+    surfaceKind: 'linen',
+    grainOpacity: 0.58,
+    vignetteOpacity: 0.80,
+    useSalonSpotlight: true,
+    cutLineColor: 'rgba(44, 38, 30, 0.28)',
+    bevelCoreLight: '#e9e2d6',
+    bevelCoreShadow: '#92897a',
+    recessDepth: 'deep',
+  },
+];
+
+/** Architectural slim Brushed Satin Brass gallery mouldings with archival conservation mats. */
+export const BRUSHED_BRASS_STYLES: readonly MatStyle[] = [
+  {
+    id: 'brass-obsidian-mat',
+    wallColor: '#131314',
+    matColor: '#1d1c1b',
+    railMaterial: 'brass',
+    surfaceKind: 'paper',
     grainOpacity: 0.36,
     vignetteOpacity: 0.82,
-    cutLineColor: 'rgba(235, 242, 255, 0.10)',
-    recessDepth: 'deep',
-  },
-];
-
-/** Contemporary conservation double passe-partout mats (flat crisp inner slip, zero 90s bevels). */
-export const DOUBLE_MAT_STYLES: readonly MatStyle[] = [
-  {
-    id: 'ivory-charcoal-slip',
-    matColor: '#cfc8ba',
-    innerMatColor: '#2c2a27',
-    innerMatLineColor: 'rgba(0, 0, 0, 0.22)',
-    grainOpacity: 0.5,
-    vignetteOpacity: 0.58,
-    cutLineColor: 'rgba(255, 255, 255, 0.10)',
+    useSalonSpotlight: true,
+    cutLineColor: 'rgba(220, 198, 152, 0.24)',
+    bevelCoreLight: '#4e483d',
+    bevelCoreShadow: '#0d0c0b',
     recessDepth: 'deep',
   },
   {
-    id: 'obsidian-parchment-slip',
-    matColor: '#1f1e1d',
-    innerMatColor: '#c9c1b2',
-    innerMatLineColor: 'rgba(255, 255, 255, 0.14)',
-    grainOpacity: 0.35,
-    vignetteOpacity: 0.72,
-    cutLineColor: 'rgba(38, 34, 28, 0.28)',
-    recessDepth: 'deep',
-  },
-  {
-    id: 'stone-sage-slip',
-    matColor: '#c4beb3',
-    innerMatColor: '#3f463d',
-    innerMatLineColor: 'rgba(0, 0, 0, 0.20)',
-    grainOpacity: 0.5,
-    vignetteOpacity: 0.58,
-    cutLineColor: 'rgba(255, 255, 255, 0.08)',
-    recessDepth: 'deep',
-  },
-  {
-    id: 'slate-cream-slip',
-    matColor: '#23282e',
-    innerMatColor: '#bfb8aa',
-    innerMatLineColor: 'rgba(255, 255, 255, 0.12)',
-    grainOpacity: 0.34,
-    vignetteOpacity: 0.74,
-    cutLineColor: 'rgba(38, 36, 32, 0.26)',
-    recessDepth: 'deep',
-  },
-];
-
-/** Frameless stretched canvas hanging directly on a softly spotlighted dark architectural gallery wall. */
-export const GALLERY_WALL_STYLES: readonly MatStyle[] = [
-  {
-    id: 'matte-charcoal-wall',
+    id: 'brass-ivory-linen',
     wallColor: '#171615',
-    matColor: '#171615',
-    grainOpacity: 0.28,
-    vignetteOpacity: 0.88,
-    cutLineColor: 'rgba(255, 255, 255, 0.09)',
-    recessDepth: 'subtle',
-  },
-  {
-    id: 'prussian-gallery-wall',
-    wallColor: '#131921',
-    matColor: '#131921',
-    grainOpacity: 0.26,
-    vignetteOpacity: 0.9,
-    cutLineColor: 'rgba(235, 242, 255, 0.09)',
-    recessDepth: 'subtle',
-  },
-  {
-    id: 'warm-umber-wall',
-    wallColor: '#1c1815',
-    matColor: '#1c1815',
-    grainOpacity: 0.28,
-    vignetteOpacity: 0.88,
-    cutLineColor: 'rgba(255, 246, 232, 0.09)',
-    recessDepth: 'subtle',
-  },
-  {
-    id: 'museum-sage-wall',
-    wallColor: '#161b18',
-    matColor: '#161b18',
-    grainOpacity: 0.26,
-    vignetteOpacity: 0.88,
-    cutLineColor: 'rgba(235, 245, 238, 0.09)',
-    recessDepth: 'subtle',
-  },
-];
-
-/** Modern MoMA-style ultra-slim flat matte gallery rail framing a textured warm archival mat on a dark wall. */
-export const SLIM_GALLERY_STYLES: readonly MatStyle[] = [
-  {
-    id: 'matte-ebony-ivory',
-    wallColor: '#141312',
-    railColor: '#181819',
-    matColor: '#d2cabd',
-    grainOpacity: 0.48,
-    vignetteOpacity: 0.78,
-    cutLineColor: 'rgba(42, 38, 32, 0.24)',
+    matColor: '#d9d2c4',
+    railMaterial: 'brass',
+    surfaceKind: 'linen',
+    grainOpacity: 0.50,
+    vignetteOpacity: 0.80,
+    useSalonSpotlight: true,
+    cutLineColor: 'rgba(54, 46, 34, 0.26)',
+    bevelCoreLight: '#f1ece2',
+    bevelCoreShadow: '#a19889',
     recessDepth: 'deep',
   },
   {
-    id: 'matte-walnut-linen',
-    wallColor: '#161412',
-    railColor: '#3d2c20',
-    matColor: '#cbc3b4',
-    grainOpacity: 0.48,
-    vignetteOpacity: 0.78,
-    cutLineColor: 'rgba(42, 38, 32, 0.24)',
-    recessDepth: 'deep',
-  },
-  {
-    id: 'brushed-bronze-charcoal',
-    wallColor: '#121213',
-    railColor: '#5c4b32',
-    matColor: '#21201e',
+    id: 'brass-prussian-mat',
+    wallColor: '#11151b',
+    matColor: '#1a212b',
+    railMaterial: 'brass',
+    surfaceKind: 'paper',
     grainOpacity: 0.34,
-    vignetteOpacity: 0.82,
-    cutLineColor: 'rgba(255, 246, 228, 0.09)',
-    recessDepth: 'deep',
-  },
-  {
-    id: 'matte-black-stone',
-    wallColor: '#13161a',
-    railColor: '#161718',
-    matColor: '#c2bdb5',
-    grainOpacity: 0.48,
-    vignetteOpacity: 0.8,
-    cutLineColor: 'rgba(40, 38, 36, 0.24)',
+    vignetteOpacity: 0.84,
+    useSalonSpotlight: true,
+    cutLineColor: 'rgba(218, 198, 158, 0.22)',
+    bevelCoreLight: '#3c4552',
+    bevelCoreShadow: '#0b0e12',
     recessDepth: 'deep',
   },
 ];
 
-/** Frameless canvas floating cleanly on pure `#000` OLED black. */
-export const FLOATING_CANVAS_STYLES: readonly MatStyle[] = [
+/** National Gallery / Met heritage museum plaster walls lit by a warm overhead gallery track spotlight. */
+export const SALON_WALL_STYLES: readonly MatStyle[] = [
   {
-    id: 'pure-black-float',
+    id: 'heritage-hunter-green',
+    wallColor: '#16241d',
+    matColor: '#16241d',
+    surfaceKind: 'paper',
+    grainOpacity: 0.34,
+    vignetteOpacity: 0.92,
+    useSalonSpotlight: true,
+    cutLineColor: 'rgba(235, 244, 238, 0.12)',
+    recessDepth: 'subtle',
+  },
+  {
+    id: 'prussian-salon-blue',
+    wallColor: '#131d2a',
+    matColor: '#131d2a',
+    surfaceKind: 'paper',
+    grainOpacity: 0.32,
+    vignetteOpacity: 0.92,
+    useSalonSpotlight: true,
+    cutLineColor: 'rgba(232, 240, 255, 0.12)',
+    recessDepth: 'subtle',
+  },
+  {
+    id: 'venetian-oxblood',
+    wallColor: '#2a1518',
+    matColor: '#2a1518',
+    surfaceKind: 'paper',
+    grainOpacity: 0.34,
+    vignetteOpacity: 0.92,
+    useSalonSpotlight: true,
+    cutLineColor: 'rgba(255, 236, 232, 0.12)',
+    recessDepth: 'subtle',
+  },
+  {
+    id: 'museum-warm-umber',
+    wallColor: '#201b17',
+    matColor: '#201b17',
+    surfaceKind: 'paper',
+    grainOpacity: 0.34,
+    vignetteOpacity: 0.90,
+    useSalonSpotlight: true,
+    cutLineColor: 'rgba(255, 245, 230, 0.12)',
+    recessDepth: 'subtle',
+  },
+];
+
+/** Soft atmospheric ambient wash derived from the artwork's own palette on OLED black. */
+export const AMBIENT_GLOW_STYLES: readonly MatStyle[] = [
+  {
+    id: 'ambient-color-wash',
     wallColor: '#000000',
     matColor: '#000000',
+    surfaceKind: 'paper',
     grainOpacity: 0,
-    vignetteOpacity: 0,
-    cutLineColor: 'rgba(255, 255, 255, 0.08)',
+    vignetteOpacity: 0.85,
+    cutLineColor: 'rgba(255, 255, 255, 0.14)',
     recessDepth: 'subtle',
   },
 ];
 
 const MODE_STYLE_POOLS: Record<Exclude<FrameMode, 'full-bleed'>, readonly MatStyle[]> = {
+  'ambient-glow': AMBIENT_GLOW_STYLES,
+  'walnut-floater': WALNUT_FLOATER_STYLES,
+  'oak-linen': OAK_LINEN_STYLES,
+  'brushed-brass': BRUSHED_BRASS_STYLES,
+  'salon-wall': SALON_WALL_STYLES,
   'obsidian-mat': OBSIDIAN_MAT_STYLES,
-  'warm-museum-mat': WARM_MUSEUM_MAT_STYLES,
-  'shadow-box': SHADOW_BOX_STYLES,
-  'double-mat': DOUBLE_MAT_STYLES,
-  'gallery-wall': GALLERY_WALL_STYLES,
-  'slim-gallery': SLIM_GALLERY_STYLES,
-  'floating-canvas': FLOATING_CANVAS_STYLES,
 };
 
 /**
@@ -342,26 +387,43 @@ const MODE_STYLE_POOLS: Record<Exclude<FrameMode, 'full-bleed'>, readonly MatSty
  */
 export const FULL_SCREEN_FILL_THRESHOLD = 0.94;
 
+export type LayoutImageFit = {
+  contentFit: ImageContentFit;
+  focalPoint: ImageFocalPoint;
+};
+
 export type ArtworkLayout =
-  | { kind: 'full-bleed'; placement: Placement }
-  | {
+  | ({ kind: 'full-bleed'; placement: Placement } & LayoutImageFit)
+  | ({
       kind: 'mat';
       placement: Placement;
-      innerMatWidth: number;
       style: MatStyle;
-    }
-  | {
-      kind: 'wall-canvas';
-      canvasRect: Placement;
+    } & LayoutImageFit)
+  | ({
+      kind: 'floater';
+      outerRect: Placement;
+      artworkRect: Placement;
+      railWidth: number;
+      gapWidth: number;
       style: MatStyle;
-    }
-  | {
-      kind: 'slim-frame';
+    } & LayoutImageFit)
+  | ({
+      kind: 'framed-mat';
       outerRect: Placement;
       artworkRect: Placement;
       railWidth: number;
       style: MatStyle;
-    };
+    } & LayoutImageFit)
+  | ({
+      kind: 'wall-canvas';
+      canvasRect: Placement;
+      style: MatStyle;
+    } & LayoutImageFit)
+  | ({
+      kind: 'ambient-glow';
+      canvasRect: Placement;
+      style: MatStyle;
+    } & LayoutImageFit);
 
 /** Returns true when fitting `image` into `screen` leaves less than ~6% empty margin. */
 export function isFullScreenArtwork(image: Size, screen: Size): boolean {
@@ -384,86 +446,165 @@ export function pickFrameStyle(
   return pool[index];
 }
 
+function centeredRectWithSubtleOledShift(
+  width: number,
+  height: number,
+  screen: Size,
+  random: () => number
+): Placement {
+  const centerX = Math.max(0, (screen.width - width) / 2);
+  const centerY = Math.max(0, (screen.height - height) / 2);
+  const maxShiftX = Math.min(centerX, screen.width * MAX_CENTER_JITTER);
+  const maxShiftY = Math.min(centerY, screen.height * MAX_CENTER_JITTER);
+  return {
+    left: centerX + (random() * 2 - 1) * maxShiftX,
+    top: centerY + (random() * 2 - 1) * maxShiftY,
+    width,
+    height,
+  };
+}
+
 /**
  * Computes an architectural, museum-authentic layout for `image` on `screen`.
- * Avoids fake 3D beveled borders in favor of real mat proportions, paper grain,
- * overhead gallery light falloff, and physical recess/drop shadows.
+ * Uses real directional wood/brass textures, tactile linen mats, physical shadow gaps,
+ * 8-ply conservation bevel cuts, and imperceptible OLED pixel shift (±0.5%) so every work
+ * hangs visually dead-center.
  */
 export function computeArtworkLayout(
   image: Size,
   screen: Size,
-  options: { mode?: FrameMode; previousStyleId?: string; isPainting?: boolean; random?: () => number } = {}
+  options: {
+    mode?: FrameMode;
+    resizeMode?: ResizeMode;
+    previousStyleId?: string;
+    isPainting?: boolean;
+    random?: () => number;
+  } = {}
 ): ArtworkLayout {
-  const mode = options.mode ?? 'obsidian-mat';
+  const mode = options.mode ?? 'ambient-glow';
+  const resizeMode = options.resizeMode ?? DEFAULT_RESIZE_MODE;
   const random = options.random ?? Math.random;
   const isPainting = options.isPainting ?? false;
+  const { contentFit, focalPoint, fillsAperture } = resolveResizeBehavior(image, resizeMode);
+  const fitInfo: LayoutImageFit = { contentFit, focalPoint };
 
   if (mode === 'full-bleed') {
+    if (fillsAperture) {
+      return {
+        kind: 'full-bleed',
+        placement: { left: 0, top: 0, width: screen.width, height: screen.height },
+        ...fitInfo,
+      };
+    }
     return {
       kind: 'full-bleed',
       placement: placement(image, screen, random),
+      ...fitInfo,
     };
   }
 
   const shortSide = Math.min(screen.width, screen.height);
   const style = pickFrameStyle(mode, options.previousStyleId, random);
 
-  if (mode === 'gallery-wall' || mode === 'floating-canvas') {
-    const maxFraction = mode === 'gallery-wall' ? 0.82 : 0.88;
+  if (mode === 'salon-wall' || mode === 'ambient-glow') {
+    const maxFraction = mode === 'salon-wall' ? 0.80 : 0.84;
     const maxW = Math.max(1, screen.width * maxFraction);
     const maxH = Math.max(1, screen.height * maxFraction);
-    const fitted = Math.min(1, fitScale(image, { width: maxW, height: maxH }));
-    const scale = fitted * (0.95 + random() * 0.05);
-    const artW = image.width * scale;
-    const artH = image.height * scale;
-    const centerX = Math.max(0, (screen.width - artW) / 2);
-    const centerY = Math.max(0, (screen.height - artH) / 2);
-    const maxShiftX = Math.min(centerX, screen.width * 0.025);
-    const maxShiftY = Math.min(centerY, screen.height * 0.025);
+    let artW: number;
+    let artH: number;
+    if (fillsAperture) {
+      const scale = MIN_PLACEMENT_SCALE + random() * (1 - MIN_PLACEMENT_SCALE);
+      artW = maxW * scale;
+      artH = maxH * scale;
+    } else {
+      const fitted = Math.min(1, fitScale(image, { width: maxW, height: maxH }));
+      const scale = fitted * (MIN_PLACEMENT_SCALE + random() * (1 - MIN_PLACEMENT_SCALE));
+      artW = image.width * scale;
+      artH = image.height * scale;
+    }
+    const canvasRect = centeredRectWithSubtleOledShift(artW, artH, screen, random);
     return {
-      kind: 'wall-canvas',
-      canvasRect: {
-        left: centerX + (random() * 2 - 1) * maxShiftX,
-        top: centerY + (random() * 2 - 1) * maxShiftY,
-        width: artW,
-        height: artH,
-      },
+      kind: mode === 'ambient-glow' ? 'ambient-glow' : 'wall-canvas',
+      canvasRect,
       style,
+      ...fitInfo,
     };
   }
 
-  if (mode === 'slim-gallery') {
-    const railWidth = Math.max(6, Math.round(shortSide * 0.0085));
-    const matBand = isPainting
-      ? Math.max(24, Math.round(shortSide * 0.044))
-      : Math.max(30, Math.round(shortSide * 0.058));
-    const surround = railWidth + matBand;
+  if (mode === 'walnut-floater') {
+    const railWidth = Math.max(12, Math.round(shortSide * 0.017));
+    const gapWidth = Math.max(8, Math.round(shortSide * 0.0105));
+    const surround = railWidth + gapWidth;
 
     const maxOuterW = Math.max(1, screen.width * 0.86);
     const maxOuterH = Math.max(1, screen.height * 0.86);
     const maxArtW = Math.max(1, maxOuterW - surround * 2);
     const maxArtH = Math.max(1, maxOuterH - surround * 2);
 
-    const fitted = Math.min(1, fitScale(image, { width: maxArtW, height: maxArtH }));
-    const scale = fitted * (0.95 + random() * 0.05);
-    const artW = image.width * scale;
-    const artH = image.height * scale;
-
+    let artW: number;
+    let artH: number;
+    if (fillsAperture) {
+      const scale = MIN_PLACEMENT_SCALE + random() * (1 - MIN_PLACEMENT_SCALE);
+      artW = maxArtW * scale;
+      artH = maxArtH * scale;
+    } else {
+      const fitted = Math.min(1, fitScale(image, { width: maxArtW, height: maxArtH }));
+      const scale = fitted * (MIN_PLACEMENT_SCALE + random() * (1 - MIN_PLACEMENT_SCALE));
+      artW = image.width * scale;
+      artH = image.height * scale;
+    }
     const outerW = artW + surround * 2;
     const outerH = artH + surround * 2;
-    const centerX = Math.max(0, (screen.width - outerW) / 2);
-    const centerY = Math.max(0, (screen.height - outerH) / 2);
-    const maxShiftX = Math.min(centerX, screen.width * 0.025);
-    const maxShiftY = Math.min(centerY, screen.height * 0.025);
 
     return {
-      kind: 'slim-frame',
-      outerRect: {
-        left: centerX + (random() * 2 - 1) * maxShiftX,
-        top: centerY + (random() * 2 - 1) * maxShiftY,
-        width: outerW,
-        height: outerH,
+      kind: 'floater',
+      outerRect: centeredRectWithSubtleOledShift(outerW, outerH, screen, random),
+      artworkRect: {
+        left: surround,
+        top: surround,
+        width: artW,
+        height: artH,
       },
+      railWidth,
+      gapWidth,
+      style,
+      ...fitInfo,
+    };
+  }
+
+  if (mode === 'oak-linen' || mode === 'brushed-brass') {
+    const railWidth =
+      mode === 'brushed-brass'
+        ? Math.max(9, Math.round(shortSide * 0.011))
+        : Math.max(15, Math.round(shortSide * 0.019));
+    const matBand = isPainting
+      ? Math.max(28, Math.round(shortSide * 0.052))
+      : Math.max(34, Math.round(shortSide * 0.064));
+    const surround = railWidth + matBand;
+
+    const maxOuterW = Math.max(1, screen.width * 0.88);
+    const maxOuterH = Math.max(1, screen.height * 0.88);
+    const maxArtW = Math.max(1, maxOuterW - surround * 2);
+    const maxArtH = Math.max(1, maxOuterH - surround * 2);
+
+    let artW: number;
+    let artH: number;
+    if (fillsAperture) {
+      const scale = MIN_PLACEMENT_SCALE + random() * (1 - MIN_PLACEMENT_SCALE);
+      artW = maxArtW * scale;
+      artH = maxArtH * scale;
+    } else {
+      const fitted = Math.min(1, fitScale(image, { width: maxArtW, height: maxArtH }));
+      const scale = fitted * (MIN_PLACEMENT_SCALE + random() * (1 - MIN_PLACEMENT_SCALE));
+      artW = image.width * scale;
+      artH = image.height * scale;
+    }
+    const outerW = artW + surround * 2;
+    const outerH = artH + surround * 2;
+
+    return {
+      kind: 'framed-mat',
+      outerRect: centeredRectWithSubtleOledShift(outerW, outerH, screen, random),
       artworkRect: {
         left: surround,
         top: surround,
@@ -472,29 +613,39 @@ export function computeArtworkLayout(
       },
       railWidth,
       style,
+      ...fitInfo,
     };
   }
 
-  // Full-bleed archival mat modes ('obsidian-mat', 'warm-museum-mat', 'shadow-box', 'double-mat')
-  // Vary mat inset gently per slide so aperture seams shift subtly across OLED pixels.
-  const baseMarginRatio = mode === 'shadow-box' ? 0.088 : isPainting ? 0.068 : 0.082;
-  const matMargin = Math.max(36, Math.round(shortSide * (baseMarginRatio + random() * 0.014)));
-  const innerMatWidth = mode === 'double-mat' ? Math.max(10, Math.round(shortSide * 0.015)) : 0;
-  const totalInset = matMargin + innerMatWidth;
-
-  const apertureWidth = Math.max(1, screen.width - totalInset * 2);
-  const apertureHeight = Math.max(1, screen.height - totalInset * 2);
+  // Full-screen archival mat modes ('obsidian-mat', 'linen-mat')
+  const baseMarginRatio = isPainting ? 0.072 : 0.086;
+  const matMargin = Math.max(38, Math.round(shortSide * (baseMarginRatio + random() * 0.008)));
+  const apertureWidth = Math.max(1, screen.width - matMargin * 2);
+  const apertureHeight = Math.max(1, screen.height - matMargin * 2);
+  if (fillsAperture) {
+    return {
+      kind: 'mat',
+      placement: {
+        left: matMargin,
+        top: matMargin,
+        width: apertureWidth,
+        height: apertureHeight,
+      },
+      style,
+      ...fitInfo,
+    };
+  }
   const inner = placement(image, { width: apertureWidth, height: apertureHeight }, random);
 
   return {
     kind: 'mat',
     placement: {
-      left: totalInset + inner.left,
-      top: totalInset + inner.top,
+      left: matMargin + inner.left,
+      top: matMargin + inner.top,
       width: inner.width,
       height: inner.height,
     },
-    innerMatWidth,
     style,
+    ...fitInfo,
   };
 }

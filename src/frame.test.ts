@@ -1,19 +1,21 @@
 import { expect, test } from 'bun:test';
 
 import {
+  AMBIENT_GLOW_STYLES,
+  BRUSHED_BRASS_STYLES,
   computeArtworkLayout,
-  DOUBLE_MAT_STYLES,
-  FLOATING_CANVAS_STYLES,
   FRAME_MODES,
-  GALLERY_WALL_STYLES,
   isFullScreenArtwork,
   nextFrameMode,
+  nextResizeMode,
+  OAK_LINEN_STYLES,
   OBSIDIAN_MAT_STYLES,
   pickFrameStyle,
   previousFrameMode,
-  SHADOW_BOX_STYLES,
-  SLIM_GALLERY_STYLES,
-  WARM_MUSEUM_MAT_STYLES,
+  RESIZE_MODES,
+  resolveResizeBehavior,
+  SALON_WALL_STYLES,
+  WALNUT_FLOATER_STYLES,
 } from './frame';
 
 const screen = { width: 1920, height: 1080 };
@@ -26,96 +28,154 @@ test('isFullScreenArtwork returns true only for near-16:9 artworks large enough 
   expect(isFullScreenArtwork({ width: 960, height: 540 }, screen)).toBe(false);
 });
 
-test('computeArtworkLayout uses full-bleed only in full-bleed mode and renders mats/walls for all other modes', () => {
+test('computeArtworkLayout selects distinct layout kinds for every frame family', () => {
   expect(
     computeArtworkLayout({ width: 1100, height: 1700 }, screen, { mode: 'full-bleed', random: () => 0.5 }).kind
   ).toBe('full-bleed');
   expect(
-    computeArtworkLayout({ width: 1920, height: 1080 }, screen, { mode: 'warm-museum-mat', random: () => 0.5 }).kind
+    computeArtworkLayout({ width: 1920, height: 1080 }, screen, { mode: 'obsidian-mat', random: () => 0.5 }).kind
   ).toBe('mat');
   expect(
-    computeArtworkLayout({ width: 1920, height: 1080 }, screen, { mode: 'gallery-wall', random: () => 0.5 }).kind
+    computeArtworkLayout({ width: 1920, height: 1080 }, screen, { mode: 'walnut-floater', random: () => 0.5 }).kind
+  ).toBe('floater');
+  expect(
+    computeArtworkLayout({ width: 1920, height: 1080 }, screen, { mode: 'oak-linen', random: () => 0.5 }).kind
+  ).toBe('framed-mat');
+  expect(
+    computeArtworkLayout({ width: 1920, height: 1080 }, screen, { mode: 'brushed-brass', random: () => 0.5 }).kind
+  ).toBe('framed-mat');
+  expect(
+    computeArtworkLayout({ width: 1920, height: 1080 }, screen, { mode: 'salon-wall', random: () => 0.5 }).kind
   ).toBe('wall-canvas');
   expect(
-    computeArtworkLayout({ width: 1920, height: 1080 }, screen, { mode: 'slim-gallery', random: () => 0.5 }).kind
-  ).toBe('slim-frame');
+    computeArtworkLayout({ width: 1920, height: 1080 }, screen, { mode: 'ambient-glow', random: () => 0.5 }).kind
+  ).toBe('ambient-glow');
 });
 
-test('obsidian-mat mode uses dark archival palettes by default and shifts aperture smoothly', () => {
-  const a = computeArtworkLayout({ width: 1100, height: 1700 }, screen, { random: () => 0 });
-  const b = computeArtworkLayout({ width: 1100, height: 1700 }, screen, { random: () => 0.999 });
+test('ambient-glow is default and obsidian-mat keeps artwork tightly centered', () => {
+  const def = computeArtworkLayout({ width: 1100, height: 1700 }, screen, { random: () => 0.5 });
+  expect(def.kind).toBe('ambient-glow');
+
+  const a = computeArtworkLayout({ width: 1100, height: 1700 }, screen, {
+    mode: 'obsidian-mat',
+    random: () => 0,
+  });
+  const b = computeArtworkLayout({ width: 1100, height: 1700 }, screen, {
+    mode: 'obsidian-mat',
+    random: () => 0.999,
+  });
   expect(a.kind).toBe('mat');
   expect(b.kind).toBe('mat');
   if (a.kind !== 'mat' || b.kind !== 'mat') return;
   expect(OBSIDIAN_MAT_STYLES.some((s) => s.id === a.style.id)).toBe(true);
   expect(a.placement.left).not.toBe(b.placement.left);
+  // Subtle OLED pixel shift stays within ±12px of visual center on 1920px wide TV
+  const centerA = a.placement.left + a.placement.width / 2;
+  expect(Math.abs(centerA - screen.width / 2)).toBeLessThanOrEqual(12);
 });
 
-test('all architectural museum frame modes select their dedicated palettes and geometry', () => {
-  const warmMat = computeArtworkLayout({ width: 1100, height: 1700 }, screen, {
-    mode: 'warm-museum-mat',
+test('all curated museum frame modes select their dedicated textures, materials, and bounds', () => {
+  const walnut = computeArtworkLayout({ width: 1100, height: 1700 }, screen, {
+    mode: 'walnut-floater',
     random: () => 0.2,
   });
-  expect(warmMat.kind).toBe('mat');
-  if (warmMat.kind === 'mat') {
-    expect(WARM_MUSEUM_MAT_STYLES.some((s) => s.id === warmMat.style.id)).toBe(true);
-    expect(warmMat.style.grainOpacity).toBeGreaterThan(0);
+  expect(walnut.kind).toBe('floater');
+  if (walnut.kind === 'floater') {
+    expect(WALNUT_FLOATER_STYLES.some((s) => s.id === walnut.style.id)).toBe(true);
+    expect(walnut.style.railMaterial).toBe('walnut');
+    expect(walnut.gapWidth).toBeGreaterThanOrEqual(8);
+    expect(walnut.outerRect.left + walnut.outerRect.width).toBeLessThanOrEqual(screen.width + 1e-6);
   }
 
-  const shadowBox = computeArtworkLayout({ width: 1100, height: 1700 }, screen, {
-    mode: 'shadow-box',
+  const oak = computeArtworkLayout({ width: 1100, height: 1700 }, screen, {
+    mode: 'oak-linen',
     random: () => 0.2,
   });
-  expect(shadowBox.kind).toBe('mat');
-  if (shadowBox.kind === 'mat') {
-    expect(SHADOW_BOX_STYLES.some((s) => s.id === shadowBox.style.id)).toBe(true);
-    expect(shadowBox.style.recessDepth).toBe('deep');
+  expect(oak.kind).toBe('framed-mat');
+  if (oak.kind === 'framed-mat') {
+    expect(OAK_LINEN_STYLES.some((s) => s.id === oak.style.id)).toBe(true);
+    expect(oak.style.railMaterial).toBe('oak');
+    expect(oak.style.surfaceKind).toBe('linen');
+    expect(oak.style.bevelCoreLight).toBeTruthy();
   }
 
-  const doubleMat = computeArtworkLayout({ width: 1100, height: 1700 }, screen, {
-    mode: 'double-mat',
+  const brass = computeArtworkLayout({ width: 1100, height: 1700 }, screen, {
+    mode: 'brushed-brass',
     random: () => 0.2,
   });
-  expect(doubleMat.kind).toBe('mat');
-  if (doubleMat.kind === 'mat') {
-    expect(DOUBLE_MAT_STYLES.some((s) => s.id === doubleMat.style.id)).toBe(true);
-    expect(doubleMat.innerMatWidth).toBeGreaterThan(0);
-    expect(doubleMat.style.innerMatColor).toBeTruthy();
+  expect(brass.kind).toBe('framed-mat');
+  if (brass.kind === 'framed-mat') {
+    expect(BRUSHED_BRASS_STYLES.some((s) => s.id === brass.style.id)).toBe(true);
+    expect(brass.style.railMaterial).toBe('brass');
   }
 
-  const galleryWall = computeArtworkLayout({ width: 1100, height: 1700 }, screen, {
-    mode: 'gallery-wall',
+  const salon = computeArtworkLayout({ width: 1100, height: 1700 }, screen, {
+    mode: 'salon-wall',
     random: () => 0.2,
   });
-  expect(galleryWall.kind).toBe('wall-canvas');
-  if (galleryWall.kind === 'wall-canvas') {
-    expect(GALLERY_WALL_STYLES.some((s) => s.id === galleryWall.style.id)).toBe(true);
-    expect(galleryWall.style.wallColor).toBeTruthy();
+  expect(salon.kind).toBe('wall-canvas');
+  if (salon.kind === 'wall-canvas') {
+    expect(SALON_WALL_STYLES.some((s) => s.id === salon.style.id)).toBe(true);
+    expect(salon.style.useSalonSpotlight).toBe(true);
   }
 
-  const slimGallery = computeArtworkLayout({ width: 1100, height: 1700 }, screen, {
-    mode: 'slim-gallery',
+  const glow = computeArtworkLayout({ width: 1100, height: 1700 }, screen, {
+    mode: 'ambient-glow',
     random: () => 0.2,
   });
-  expect(slimGallery.kind).toBe('slim-frame');
-  if (slimGallery.kind === 'slim-frame') {
-    expect(SLIM_GALLERY_STYLES.some((s) => s.id === slimGallery.style.id)).toBe(true);
-    expect(slimGallery.railWidth).toBeGreaterThanOrEqual(6);
-    expect(slimGallery.outerRect.left).toBeGreaterThanOrEqual(0);
-    expect(slimGallery.outerRect.top).toBeGreaterThanOrEqual(0);
-    expect(slimGallery.outerRect.left + slimGallery.outerRect.width).toBeLessThanOrEqual(screen.width + 1e-6);
-    expect(slimGallery.outerRect.top + slimGallery.outerRect.height).toBeLessThanOrEqual(screen.height + 1e-6);
+  expect(glow.kind).toBe('ambient-glow');
+  if (glow.kind === 'ambient-glow') {
+    expect(AMBIENT_GLOW_STYLES.some((s) => s.id === glow.style.id)).toBe(true);
+  }
+});
+
+test('resize modes control Full Screen edge-to-edge filling, smart portrait handling, and stretch', () => {
+  const landscape = { width: 1600, height: 1200 };
+  const portrait = { width: 1100, height: 1700 };
+
+  expect(resolveResizeBehavior(landscape, 'contain')).toEqual({
+    contentFit: 'contain',
+    focalPoint: 'center',
+    fillsAperture: false,
+  });
+  expect(resolveResizeBehavior(landscape, 'smart-cover')).toEqual({
+    contentFit: 'cover',
+    focalPoint: 'center',
+    fillsAperture: true,
+  });
+  expect(resolveResizeBehavior(portrait, 'smart-cover')).toEqual({
+    contentFit: 'contain',
+    focalPoint: 'center',
+    fillsAperture: false,
+  });
+  expect(resolveResizeBehavior(portrait, 'cover')).toEqual({
+    contentFit: 'cover',
+    focalPoint: 'upper',
+    fillsAperture: true,
+  });
+  expect(resolveResizeBehavior(portrait, 'stretch')).toEqual({
+    contentFit: 'fill',
+    focalPoint: 'center',
+    fillsAperture: true,
+  });
+
+  const fullCover = computeArtworkLayout(landscape, screen, {
+    mode: 'full-bleed',
+    resizeMode: 'cover',
+    random: () => 0.5,
+  });
+  expect(fullCover.kind).toBe('full-bleed');
+  if (fullCover.kind === 'full-bleed') {
+    expect(fullCover.placement).toEqual({ left: 0, top: 0, width: 1920, height: 1080 });
+    expect(fullCover.contentFit).toBe('cover');
   }
 
-  const floatingCanvas = computeArtworkLayout({ width: 1100, height: 1700 }, screen, {
-    mode: 'floating-canvas',
-    random: () => 0.2,
-  });
-  expect(floatingCanvas.kind).toBe('wall-canvas');
-  if (floatingCanvas.kind === 'wall-canvas') {
-    expect(FLOATING_CANVAS_STYLES.some((s) => s.id === floatingCanvas.style.id)).toBe(true);
-    expect(floatingCanvas.style.wallColor).toBe('#000000');
+  let resize = RESIZE_MODES[0];
+  for (let i = 0; i < RESIZE_MODES.length; i++) {
+    expect(resize).toBe(RESIZE_MODES[i]);
+    resize = nextResizeMode(resize);
   }
+  expect(resize).toBe(RESIZE_MODES[0]);
 });
 
 test('pickFrameStyle avoids repeating the previous style and next/previousFrameMode cycle cleanly', () => {

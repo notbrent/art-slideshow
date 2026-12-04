@@ -1,8 +1,15 @@
 import { COLLECTION_FILTERS, type CollectionFilter } from './curation';
-import { FRAME_MODES, LEGACY_FRAME_MODE_MAP, type FrameMode } from './frame';
+import {
+  FRAME_MODES,
+  LEGACY_FRAME_MODE_MAP,
+  RESIZE_MODES,
+  type FrameMode,
+  type ResizeMode,
+} from './frame';
 
 export type GalleryPreferences = {
   frameMode: FrameMode | null;
+  resizeMode: ResizeMode | null;
   collectionFilter: CollectionFilter | null;
   favoriteIds: string[];
   hiddenIds: string[];
@@ -14,6 +21,7 @@ export const MAX_SEEN_IDS = 1200;
 export function emptyPreferences(): GalleryPreferences {
   return {
     frameMode: null,
+    resizeMode: null,
     collectionFilter: null,
     favoriteIds: [],
     hiddenIds: [],
@@ -32,6 +40,11 @@ export function sanitizePreferences(raw: unknown): GalleryPreferences {
       frameMode = LEGACY_FRAME_MODE_MAP[obj.frameMode];
     }
   }
+  const resizeMode =
+    typeof obj.resizeMode === 'string' &&
+    (RESIZE_MODES as readonly string[]).includes(obj.resizeMode)
+      ? (obj.resizeMode as ResizeMode)
+      : null;
   const collectionFilter =
     typeof obj.collectionFilter === 'string' &&
     (COLLECTION_FILTERS as readonly string[]).includes(obj.collectionFilter)
@@ -44,6 +57,7 @@ export function sanitizePreferences(raw: unknown): GalleryPreferences {
   };
   return {
     frameMode,
+    resizeMode,
     collectionFilter,
     favoriteIds: toStringList(obj.favoriteIds),
     hiddenIds: toStringList(obj.hiddenIds),
