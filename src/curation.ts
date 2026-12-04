@@ -21,7 +21,8 @@ export type MuseumFilter = 'all' | MuseumSource;
 export type SubjectFilter = 'all' | Exclude<SubjectTag, 'mythology'>;
 export type OrientationFilter = 'all' | 'landscape' | 'portrait';
 export type MoodFilter = 'all' | MoodTag;
-export type SlidePace = '1m' | '3m' | '5m' | '15m' | '30m' | 'stay';
+/** Strict OLED-safe paces: every artwork is capped at a 5-minute monotonic exposure ceiling. */
+export type SlidePace = '1m' | '2m' | '3m' | '5m';
 
 export type GalleryFilters = {
   exhibition: ExhibitionId;
@@ -30,6 +31,8 @@ export type GalleryFilters = {
   orientation: OrientationFilter;
   mood: MoodFilter;
   pace: SlidePace;
+  /** Optional focused artist name (from "More by This Artist" on the placard). */
+  artist?: string;
 };
 
 export const DEFAULT_GALLERY_FILTERS: GalleryFilters = {
@@ -100,27 +103,34 @@ export const MOOD_FILTER_LABELS: Record<MoodFilter, string> = {
   airy: 'Airy',
 };
 
-export const SLIDE_PACES: readonly SlidePace[] = ['1m', '3m', '5m', '15m', '30m', 'stay'];
+export const SLIDE_PACES: readonly SlidePace[] = ['1m', '2m', '3m', '5m'];
 export const SLIDE_PACE_LABELS: Record<SlidePace, string> = {
   '1m': '1 min',
+  '2m': '2 min',
   '3m': '3 min',
   '5m': '5 min',
-  '15m': '15 min',
-  '30m': '30 min',
-  stay: 'Stay',
 };
-export const SLIDE_PACE_MS: Record<SlidePace, number | null> = {
+export const SLIDE_PACE_MS: Record<SlidePace, number> = {
   '1m': 60 * 1000,
+  '2m': 2 * 60 * 1000,
   '3m': 3 * 60 * 1000,
   '5m': 5 * 60 * 1000,
-  '15m': 15 * 60 * 1000,
-  '30m': 30 * 60 * 1000,
-  stay: null,
 };
+
+/** Hard OLED exposure ceiling per displayed artwork (5 minutes). */
+export const MAX_ARTWORK_EXPOSURE_MS = 5 * 60 * 1000;
 
 export function cycleValue<T>(list: readonly T[], current: T): T {
   const idx = list.indexOf(current);
   return list[(idx + 1) % list.length];
+}
+
+/** Returns true if an entry qualifies as dark/low-APL (using measured pixel luma when available). */
+export function isDarkOledArtwork(entry: CatalogueEntry): boolean {
+  if (typeof entry.luma === 'number') {
+    return entry.luma <= 35 && (entry.lumaP95 === undefined || entry.lumaP95 <= 74);
+  }
+  return entry.mood === 'dark' || Boolean(entry.subjects?.includes('night'));
 }
 
 export function matchesGalleryFilters(
@@ -129,6 +139,13 @@ export function matchesGalleryFilters(
   favoriteIds: ReadonlySet<string> = new Set(),
   baseCollectionFilter: CollectionFilter = DEFAULT_COLLECTION_FILTER
 ): boolean {
+  // 0. Artist focus ("More by This Artist")
+  if (filters.artist) {
+    if (artistKey(entry.artist).toLowerCase() !== filters.artist.toLowerCase()) {
+      return false;
+    }
+  }
+
   // 1. Exhibition preset match
   if (filters.exhibition === 'favorites') {
     if (!favoriteIds.has(entry.id)) return false;
@@ -139,10 +156,12 @@ export function matchesGalleryFilters(
     if (!isImpStyle && (y === null || y < 1860 || y > 1925)) return false;
   } else if (filters.exhibition === 'evening-nocturnes') {
     if (!matchesCollectionFilter(entry, 'color-paintings')) return false;
-    if (entry.mood !== 'dark' && !entry.subjects?.includes('night')) return false;
+    if (!isDarkOledArtwork(entry)) return false;
   } else if (filters.exhibition === 'japanese-woodblocks') {
     const isJapanese =
-      entry.style === 'Japanese Ukiyo-e' || /\bJapanese\b/i.test(entry.artist) || /\bwoodblock\b/i.test(entry.technique ?? '');
+      entry.style === 'Japanese Ukiyo-e' ||
+      /\bJapanese\b/i.test(entry.artist) ||
+      /\bwoodblock\b/i.test(entry.technique ?? '');
     if (!isJapanese) return false;
   } else if (filters.exhibition === 'nordic-dutch-seas') {
     if (!matchesCollectionFilter(entry, 'color-paintings')) return false;
@@ -153,7 +172,7 @@ export function matchesGalleryFilters(
       /\b(Dutch|Flemish|Danish|Dansk|Norwegian|Swedish)\b/i.test(entry.artist) ||
       Boolean(entry.subjects?.includes('seascape'));
     if (!matchesNordicDutch) return false;
-  } else {
+  } else if (!filters.artist) {
     // Default 'all' exhibition respects the base collection filter (default Color Paintings).
     if (!matchesCollectionFilter(entry, baseCollectionFilter)) return false;
   }
@@ -176,9 +195,16 @@ export function matchesGalleryFilters(
     return false;
   }
 
-  // 5. Color & Mood filter
-  if (filters.mood !== 'all' && entry.mood !== filters.mood) {
-    return false;
+  // 5. Color & Mood filter (uses measured pixel luminance for 'dark' and 'airy' when available)
+  if (filters.mood !== 'all') {
+    if (filters.mood === 'dark') {
+      if (!isDarkOledArtwork(entry)) return false;
+    } else if (filters.mood === 'airy') {
+      const isAiry = typeof entry.luma === 'number' ? entry.luma >= 60 : entry.mood === 'airy';
+      if (!isAiry) return false;
+    } else if (entry.mood !== filters.mood) {
+      return false;
+    }
   }
 
   return true;
@@ -186,6 +212,9 @@ export function matchesGalleryFilters(
 
 /** Crisp short summary for the Bottom Deck / Wall Sidebar Collection button. */
 export function summarizeGalleryFilters(filters: GalleryFilters): string {
+  if (filters.artist) {
+    return filters.artist;
+  }
   if (filters.exhibition !== 'all') {
     return EXHIBITION_LABELS[filters.exhibition];
   }
@@ -261,6 +290,13 @@ export function matchesCollectionFilter(entry: CatalogueEntry, filter: Collectio
 export type CuratedItem = {
   entry: CatalogueEntry;
   roomTitle: string;
+  /** Optional harmonious companion portrait for 2-up Gallery Diptych mode. */
+  companion?: CatalogueEntry;
+};
+
+export type PersonalizationPenalties = {
+  artistPenalties?: Readonly<Record<string, number>>;
+  stylePenalties?: Readonly<Record<string, number>>;
 };
 
 type CuratorOptions = {
@@ -270,6 +306,8 @@ type CuratorOptions = {
   seenIds?: ReadonlySet<string>;
   collectionFilter?: CollectionFilter;
   galleryFilters?: GalleryFilters;
+  artistPenalties?: Readonly<Record<string, number>>;
+  stylePenalties?: Readonly<Record<string, number>>;
   random?: () => number;
 };
 
@@ -289,33 +327,74 @@ export function artistKey(artist: string): string {
   return (idx >= 0 ? trimmed.slice(0, idx) : trimmed).trim();
 }
 
+function parseHexRgb(hex: string): [number, number, number] | null {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+/** Normalized Euclidean RGB distance (`0..1`) between two hex colors for palette-aware room sequencing. */
+export function hexColorDistance(a: string | undefined, b: string | undefined): number {
+  if (!a || !b) return 0.5;
+  const rgbA = parseHexRgb(a);
+  const rgbB = parseHexRgb(b);
+  if (!rgbA || !rgbB) return 0.5;
+  const dr = rgbA[0] - rgbB[0];
+  const dg = rgbA[1] - rgbB[1];
+  const db = rgbA[2] - rgbB[2];
+  return Math.sqrt(dr * dr + dg * dg + db * db) / 441.67;
+}
+
 /**
  * Heuristic couch-viewing quality score:
  * prioritizes attributed works, colorful oil/tempera paintings, and landscape compositions;
- * gently down-weights book leaves / manuscript pages and unattributed scans.
+ * gently down-weights book leaves / manuscript pages, unattributed scans, and artists/styles
+ * the viewer frequently hides or skips.
  */
-export function artworkWeight(entry: CatalogueEntry): number {
+export function artworkWeight(
+  entry: CatalogueEntry,
+  penalties?: PersonalizationPenalties
+): number {
   let score = 1.0;
   if (entry.type === 'Painting') score *= 2.4;
   if (entry.technique && /\boil\b/i.test(entry.technique)) score *= 1.5;
   if (entry.width >= entry.height) score *= 1.45;
   if (entry.artist.trim().length === 0) score *= 0.35;
   if (BOOK_LEAF_RE.test(entry.title)) score *= 0.25;
+
+  if (penalties?.artistPenalties) {
+    const aKey = artistKey(entry.artist);
+    const aCount = aKey ? penalties.artistPenalties[aKey] ?? 0 : 0;
+    if (aCount > 0) {
+      score *= Math.pow(0.76, Math.min(6, aCount));
+    }
+  }
+  if (penalties?.stylePenalties && entry.style) {
+    const sCount = penalties.stylePenalties[entry.style] ?? 0;
+    if (sCount > 0) {
+      score *= Math.pow(0.85, Math.min(5, sCount));
+    }
+  }
+
   return score;
 }
 
 /**
- * Picks up to `count` works from `pool` using precomputed weighted sampling without replacement,
- * spacing out works with identical title prefixes and alternating aspect ratios so vertical
- * frame edges don't stack on identical OLED pixel columns across consecutive slides.
+ * Picks up to `count` works from `pool` using weighted sampling without replacement,
+ * spacing out works with identical title prefixes, alternating aspect ratios across room boundaries
+ * so vertical frame edges don't stack on identical OLED pixel columns, and gently rewarding
+ * harmonious color transitions when pixel palette data is available.
  */
 function pickWeighted(
   pool: readonly CatalogueEntry[],
   count: number,
   random: () => number,
-  weightsById?: ReadonlyMap<string, number>
+  weightsById?: ReadonlyMap<string, number>,
+  seedLastAspectRatio: number | null = null,
+  seedLastDominantHex?: string,
+  penalties?: PersonalizationPenalties
 ): CatalogueEntry[] {
-  // Fast path: sample from a bounded random subset when pool is large so menu filter clicks stay <2ms on tvOS Hermes.
   const sampleLimit = 320;
   let remaining: CatalogueEntry[];
   if (pool.length <= sampleLimit) {
@@ -331,7 +410,8 @@ function pickWeighted(
 
   const chosen: CatalogueEntry[] = [];
   const usedTitlePrefixes = new Set<string>();
-  let lastAspectRatio: number | null = null;
+  let lastAspectRatio: number | null = seedLastAspectRatio;
+  let lastHex: string | undefined = seedLastDominantHex;
 
   while (chosen.length < count && remaining.length > 0) {
     let totalWeight = 0;
@@ -340,9 +420,17 @@ function pickWeighted(
       const seriesPenalty = prefix.length >= 8 && usedTitlePrefixes.has(prefix) ? 0.2 : 1;
       const ratio = e.width / Math.max(1, e.height);
       const sameAspectPenalty =
-        lastAspectRatio !== null && Math.abs(ratio - lastAspectRatio) < 0.08 ? 0.45 : 1;
-      const baseWeight = weightsById?.get(e.id) ?? artworkWeight(e);
-      const w = baseWeight * seriesPenalty * sameAspectPenalty;
+        lastAspectRatio !== null && Math.abs(ratio - lastAspectRatio) < 0.09 ? 0.42 : 1;
+
+      let paletteBoost = 1;
+      if (lastHex && e.palette?.[0]) {
+        const dist = hexColorDistance(lastHex, e.palette[0]);
+        // Gently favor smooth tonal transitions within a room (0.85..1.35x).
+        paletteBoost = 1.35 - Math.min(0.5, dist * 0.7);
+      }
+
+      const baseWeight = weightsById?.get(e.id) ?? artworkWeight(e, penalties);
+      const w = baseWeight * seriesPenalty * sameAspectPenalty * paletteBoost;
       totalWeight += w;
       return w;
     });
@@ -361,6 +449,7 @@ function pickWeighted(
     chosen.push(picked);
     usedTitlePrefixes.add(picked.title.slice(0, 18).toLowerCase());
     lastAspectRatio = picked.width / Math.max(1, picked.height);
+    lastHex = picked.palette?.[0] ?? lastHex;
   }
 
   return chosen;
@@ -441,7 +530,8 @@ const SPOTLIGHT_ARTISTS = [
 /**
  * Generates an endless, curated stream of artworks grouped into quiet thematic "rooms"
  * (6–7 works per room) rather than jarring random jumps, respecting the active `CollectionFilter`,
- * prioritizing unseen works, weighting favorites gently, and excluding hidden works.
+ * prioritizing unseen works, weighting favorites gently, applying local personalization penalties,
+ * and excluding hidden works.
  */
 export class GalleryCurator {
   private readonly catalogue: readonly CatalogueEntry[];
@@ -451,20 +541,25 @@ export class GalleryCurator {
   private favoriteIds: Set<string>;
   private hiddenIds: Set<string>;
   private seenIds: Set<string>;
+  private artistPenalties: Record<string, number>;
+  private stylePenalties: Record<string, number>;
   private collectionFilter: CollectionFilter;
   private galleryFilters: GalleryFilters;
   private queue: CuratedItem[] = [];
   private roomOrder: number[] = [];
   private roomsBuilt = 0;
+  /** Tracks last picked aspect ratio & dominant hex across room boundaries for anti-stacking & palette flow. */
+  private lastAspectRatio: number | null = null;
+  private lastDominantHex: string | undefined;
 
   constructor(catalogue: readonly CatalogueEntry[], options: CuratorOptions = {}) {
     this.catalogue = catalogue;
     this.starterEntries = options.starterEntries ?? [];
     this.random = options.random ?? Math.random;
+    this.artistPenalties = { ...(options.artistPenalties ?? {}) };
+    this.stylePenalties = { ...(options.stylePenalties ?? {}) };
     this.weightsById = new Map();
-    for (const entry of catalogue) {
-      this.weightsById.set(entry.id, artworkWeight(entry));
-    }
+    this.rebuildWeights();
     this.favoriteIds = new Set(options.favoriteIds ?? []);
     this.hiddenIds = new Set(options.hiddenIds ?? []);
     this.seenIds = new Set(options.seenIds ?? []);
@@ -481,7 +576,29 @@ export class GalleryCurator {
       const order = shuffledOrder(starters.length, this.random);
       const first = starters[order[0]];
       this.queue.push({ entry: first, roomTitle: 'Curated Highlights' });
+      this.lastAspectRatio = first.width / Math.max(1, first.height);
+      this.lastDominantHex = first.palette?.[0];
     }
+  }
+
+  private rebuildWeights(): void {
+    const penalties: PersonalizationPenalties = {
+      artistPenalties: this.artistPenalties,
+      stylePenalties: this.stylePenalties,
+    };
+    this.weightsById.clear();
+    for (const entry of this.catalogue) {
+      this.weightsById.set(entry.id, artworkWeight(entry, penalties));
+    }
+  }
+
+  updatePenalties(
+    artistPenalties: Readonly<Record<string, number>>,
+    stylePenalties: Readonly<Record<string, number>>
+  ): void {
+    this.artistPenalties = { ...artistPenalties };
+    this.stylePenalties = { ...stylePenalties };
+    this.rebuildWeights();
   }
 
   getCollectionFilter(): CollectionFilter {
@@ -490,6 +607,18 @@ export class GalleryCurator {
 
   getGalleryFilters(): GalleryFilters {
     return this.galleryFilters;
+  }
+
+  countByArtist(name: string): number {
+    if (!name.trim()) return 0;
+    const target = name.trim().toLowerCase();
+    let count = 0;
+    for (const e of this.catalogue) {
+      if (!this.hiddenIds.has(e.id) && artistKey(e.artist).toLowerCase() === target) {
+        count += 1;
+      }
+    }
+    return count;
   }
 
   countMatching(
@@ -536,6 +665,47 @@ export class GalleryCurator {
   hide(id: string): void {
     this.hiddenIds.add(id);
     this.queue = this.queue.filter((item) => item.entry.id !== id);
+  }
+
+  /**
+   * Finds a harmonious companion portrait painting for 2-up Gallery Diptych mode
+   * so portrait pairs fill the 16:9 OLED canvas cleanly with zero vertical pillarbox bars.
+   */
+  pickCompanionPortrait(primary: CatalogueEntry): CatalogueEntry | undefined {
+    if (primary.height <= primary.width * 1.02) return undefined;
+    const candidates = this.catalogue.filter(
+      (e) =>
+        e.id !== primary.id &&
+        !this.hiddenIds.has(e.id) &&
+        e.height > e.width * 1.02 &&
+        matchesGalleryFilters(e, this.galleryFilters, this.favoriteIds, this.collectionFilter)
+    );
+    if (candidates.length === 0) return undefined;
+
+    // Score a bounded slice for harmonious palette, similar era/style, and comparable aspect ratio.
+    const sampleSize = Math.min(80, candidates.length);
+    const stride = candidates.length / sampleSize;
+    const offset = this.random() * stride;
+    let best: CatalogueEntry | undefined;
+    let bestScore = -1;
+    const primaryAspect = primary.width / Math.max(1, primary.height);
+
+    for (let i = 0; i < sampleSize; i++) {
+      const c = candidates[Math.floor(offset + i * stride) % candidates.length];
+      let score = this.weightsById.get(c.id) ?? 1;
+      const aspectDiff = Math.abs(c.width / Math.max(1, c.height) - primaryAspect);
+      if (aspectDiff < 0.15) score *= 1.5;
+      if (primary.style && c.style === primary.style) score *= 1.35;
+      if (primary.palette?.[0] && c.palette?.[0]) {
+        const dist = hexColorDistance(primary.palette[0], c.palette[0]);
+        score *= 1.4 - Math.min(0.6, dist * 0.8);
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        best = c;
+      }
+    }
+    return best;
   }
 
   peek(): CuratedItem | undefined {
@@ -592,18 +762,35 @@ export class GalleryCurator {
 
     this.roomsBuilt += 1;
 
-    // Every 4th room, weave in a Favorites room if the user has starred works matching the filter.
-    if (this.roomsBuilt % 4 === 0 && this.favoriteIds.size >= 2) {
+    // When an artist focus or narrow exhibition is active, skip unrelated periodic Favorites injections.
+    if (
+      !this.galleryFilters.artist &&
+      this.galleryFilters.exhibition === 'all' &&
+      this.roomsBuilt % 4 === 0 &&
+      this.favoriteIds.size >= 2
+    ) {
       const favs = this.catalogue.filter(
         (e) =>
           this.favoriteIds.has(e.id) &&
           !this.hiddenIds.has(e.id) &&
-          matchesCollectionFilter(e, this.collectionFilter)
+          matchesGalleryFilters(e, this.galleryFilters, this.favoriteIds, this.collectionFilter)
       );
       if (favs.length > 0) {
-        const picked = pickWeighted(favs, Math.min(4, favs.length), this.random, this.weightsById);
+        const picked = pickWeighted(
+          favs,
+          Math.min(4, favs.length),
+          this.random,
+          this.weightsById,
+          this.lastAspectRatio,
+          this.lastDominantHex
+        );
         for (const entry of picked) {
           this.queue.push({ entry, roomTitle: 'Your Favorites' });
+        }
+        const last = picked[picked.length - 1];
+        if (last) {
+          this.lastAspectRatio = last.width / Math.max(1, last.height);
+          this.lastDominantHex = last.palette?.[0] ?? this.lastDominantHex;
         }
         return;
       }
@@ -612,23 +799,25 @@ export class GalleryCurator {
     // Build dynamic list of all rooms (thematic + artist spotlights with enough works).
     const allRooms: { title: string; entries: CatalogueEntry[] }[] = [];
 
-    for (const spec of THEMATIC_ROOMS) {
-      const matched = pool.filter(spec.match);
-      if (matched.length >= 4) {
-        allRooms.push({ title: spec.title, entries: matched });
+    if (!this.galleryFilters.artist) {
+      for (const spec of THEMATIC_ROOMS) {
+        const matched = pool.filter(spec.match);
+        if (matched.length >= 4) {
+          allRooms.push({ title: spec.title, entries: matched });
+        }
+      }
+
+      for (const name of SPOTLIGHT_ARTISTS) {
+        const matched = pool.filter((e) => artistKey(e.artist) === name && !BOOK_LEAF_RE.test(e.title));
+        if (matched.length >= 4) {
+          allRooms.push({ title: `Spotlight: ${name}`, entries: matched });
+        }
       }
     }
 
-    for (const name of SPOTLIGHT_ARTISTS) {
-      const matched = pool.filter((e) => artistKey(e.artist) === name && !BOOK_LEAF_RE.test(e.title));
-      if (matched.length >= 4) {
-        allRooms.push({ title: `Spotlight: ${name}`, entries: matched });
-      }
-    }
-
-    // Always include an open-archive discovery room named after the active Exhibition / Filter.
-    const defaultRoomTitle =
-      this.galleryFilters.exhibition !== 'all'
+    const defaultRoomTitle = this.galleryFilters.artist
+      ? `Works by ${this.galleryFilters.artist}`
+      : this.galleryFilters.exhibition !== 'all'
         ? EXHIBITION_LABELS[this.galleryFilters.exhibition]
         : COLLECTION_FILTER_LABELS[this.collectionFilter];
     allRooms.push({ title: defaultRoomTitle, entries: pool });
@@ -641,11 +830,18 @@ export class GalleryCurator {
       chosenRoom.entries,
       Math.min(ROOM_SIZE, chosenRoom.entries.length),
       this.random,
-      this.weightsById
+      this.weightsById,
+      this.lastAspectRatio,
+      this.lastDominantHex
     );
 
     for (const entry of picked) {
       this.queue.push({ entry, roomTitle: chosenRoom.title });
+    }
+    const last = picked[picked.length - 1];
+    if (last) {
+      this.lastAspectRatio = last.width / Math.max(1, last.height);
+      this.lastDominantHex = last.palette?.[0] ?? this.lastDominantHex;
     }
   }
 }

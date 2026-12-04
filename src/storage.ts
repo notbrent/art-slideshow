@@ -1,9 +1,11 @@
 import { File, Paths } from 'expo-file-system';
 
 import {
+  bumpPenaltyMap,
   DEFAULT_PANEL_LAYOUT,
   emptyPreferences,
   PANEL_LAYOUT_LABELS,
+  recordRecentId,
   recordSeenId,
   sanitizePreferences,
   toggleIdInList,
@@ -13,9 +15,11 @@ import {
 } from './preferences';
 
 export {
+  bumpPenaltyMap,
   DEFAULT_PANEL_LAYOUT,
   emptyPreferences,
   PANEL_LAYOUT_LABELS,
+  recordRecentId,
   recordSeenId,
   sanitizePreferences,
   toggleIdInList,

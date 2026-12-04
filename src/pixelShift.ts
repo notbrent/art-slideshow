@@ -9,10 +9,19 @@ export const PIXEL_SHIFT_RADIUS_PT = 18;
 /** Background overscan padding (in pt) so full-screen walls/mats never expose black edge slivers while orbiting. */
 export const PIXEL_SHIFT_OVERSCAN_PT = PIXEL_SHIFT_RADIUS_PT + 10;
 
+/** Max Ken Burns horizontal pan excursion in 16:9 Fill (OLED) mode. */
+export const FILL_KEN_BURNS_PAN_PT = 14;
+
+/**
+ * Combined overscan padding for 16:9 Fill (OLED) so `orbitX (±18pt) + Ken Burns pan (±14pt) + rounding`
+ * can never expose a black edge sliver at minimum zoom.
+ */
+export const FILL_OVERSCAN_PT = PIXEL_SHIFT_RADIUS_PT + FILL_KEN_BURNS_PAN_PT + 8;
+
 /** Interval between subtle orbital steps during normal slideshow playback (60 seconds). */
 export const PIXEL_SHIFT_NORMAL_INTERVAL_MS = 60 * 1000;
 
-/** Tighter interval while holding / Stay mode (45 seconds — completes all 25 grid positions in ~19 min). */
+/** Tighter interval while holding / studying (45 seconds — completes all 25 grid positions in ~19 min). */
 export const PIXEL_SHIFT_HELD_INTERVAL_MS = 45 * 1000;
 
 /** Slow, imperceptible glide duration for each 9pt orbital nudge. */

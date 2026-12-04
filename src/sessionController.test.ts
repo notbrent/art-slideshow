@@ -341,20 +341,28 @@ test('Left/Right history navigation revisits previous work and advances forward'
   expect(h.controller.previous()).toBe(false);
 });
 
-test('toggleHold pauses rotation and enforces the 30-minute OLED safety cap', () => {
-  const h = createHarness([makeEntry('a'), makeEntry('b')]);
+test('toggleHold pauses rotation ONLY up to the monotonic 5-minute exposure ceiling (retoggling cannot extend)', () => {
+  const maxExposureMs = 5 * 60 * 1000;
+  const h = createHarness([makeEntry('a'), makeEntry('b')], {
+    intervalMs: 60 * 1000,
+    maxExposureMs,
+  });
   h.controller.start();
   h.controller.onDisplay(h.slots.current!.requestId);
 
   expect(h.controller.toggleHold()).toBe(true);
   expect(h.held).toBe(true);
 
-  // Advancing past normal interval does NOT change the artwork while held.
-  h.clock.advance(defaultConfig.intervalMs * 2);
+  // Advancing past the 1m interval does NOT change the artwork while studying.
+  h.clock.advance(2 * 60 * 1000);
   expect(h.slots.incoming).toBeNull();
 
-  // Advancing the remaining time to maxHoldMs automatically releases hold and loads next artwork.
-  h.clock.advance(defaultConfig.maxHoldMs - defaultConfig.intervalMs * 2);
+  // Retoggling Hold off and back on does NOT reset the monotonic 5-minute deadline!
+  expect(h.controller.toggleHold()).toBe(false);
+  expect(h.controller.toggleHold()).toBe(true);
+
+  // Advancing the remaining 3 minutes to the 5-minute deadline forces advance automatically.
+  h.clock.advance(3 * 60 * 1000);
   expect(h.held).toBe(false);
   expect(h.slots.incoming).not.toBeNull();
 });

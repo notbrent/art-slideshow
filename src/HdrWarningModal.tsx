@@ -1,9 +1,12 @@
 import { BlurView } from 'expo-blur';
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, TVFocusGuideView, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Animated, Easing, Modal, Pressable, StyleSheet, Text, TVFocusGuideView, View } from 'react-native';
 
 import type { TvDisplayModeInfo } from '../modules/tv-display-mode';
+
+/** Auto-blank to pure black + release keep-awake if nobody interacts with the HDR warning for 75s. */
+export const HDR_WARNING_IDLE_TIMEOUT_MS = 75 * 1000;
 
 type HdrWarningModalProps = {
   visible: boolean;
@@ -12,6 +15,8 @@ type HdrWarningModalProps = {
   statusNote?: string | null;
   onRecheck: () => void;
   onConfirmDisable: () => void;
+  /** Fired if the warning sits unattended in HDR mode past `HDR_WARNING_IDLE_TIMEOUT_MS`. */
+  onIdleTimeout: () => void;
 };
 
 type TvAlertButtonProps = {
@@ -20,6 +25,7 @@ type TvAlertButtonProps = {
   preferredFocus?: boolean;
   focusable: boolean;
   onPress: () => void;
+  onInteract: () => void;
 };
 
 function TvAlertButton({
@@ -28,6 +34,7 @@ function TvAlertButton({
   preferredFocus,
   focusable,
   onPress,
+  onInteract,
 }: TvAlertButtonProps) {
   const [focused, setFocused] = useState(false);
 
@@ -40,10 +47,19 @@ function TvAlertButton({
       focusable={focusable}
       hasTVPreferredFocus={preferredFocus}
       tvParallaxProperties={{ enabled: false }}
-      onFocus={() => setFocused(true)}
+      onFocus={() => {
+        setFocused(true);
+        onInteract();
+      }}
       onBlur={() => setFocused(false)}
-      onPress={onPress}
-      style={[styles.btn, focused && styles.btnFocused]}
+      onPress={() => {
+        onInteract();
+        onPress();
+      }}
+      style={[
+        styles.btn,
+        focused && (destructive ? styles.btnDestructiveFocused : styles.btnFocused),
+      ]}
     >
       <Text
         style={[
@@ -60,11 +76,13 @@ function TvAlertButton({
 }
 
 /**
- * Native Apple TV-styled persistent OLED HDR alert.
+ * Native Apple TV-styled OLED-safe HDR alert.
  *
- * Uses full-screen native dark material blur, SF Symbol, SF Pro typography, and
- * classic stacked tvOS buttons. Step 1 ignores Menu/Back so the alert persists until
- * Apple TV outputs SDR or the user explicitly confirms disabling it in Step 2.
+ * Key OLED protections while active in HDR:
+ * - Uses subdued luminance (no blinding 0.96 solid-white pills) and a continuous gentle drift.
+ * - Automatically parks to pure black (releasing `keepAwake`) after 75s of inactivity so an
+ *   unattended TV never burns the warning UI into the panel.
+ * - Step 1 ignores Back/Menu until SDR is restored or the user explicitly confirms in Step 2.
  */
 export function HdrWarningModal({
   visible,
@@ -73,14 +91,56 @@ export function HdrWarningModal({
   statusNote,
   onRecheck,
   onConfirmDisable,
+  onIdleTimeout,
 }: HdrWarningModalProps) {
   const [confirming, setConfirming] = useState(false);
+  const idleTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const onIdleTimeoutRef = useRef(onIdleTimeout);
+  onIdleTimeoutRef.current = onIdleTimeout;
+
+  const driftX = useRef(new Animated.Value(0)).current;
+  const driftY = useRef(new Animated.Value(0)).current;
+
+  const resetIdleTimer = useCallback(() => {
+    clearTimeout(idleTimerRef.current);
+    if (!visible) return;
+    idleTimerRef.current = setTimeout(() => {
+      onIdleTimeoutRef.current();
+    }, HDR_WARNING_IDLE_TIMEOUT_MS);
+  }, [visible]);
 
   useEffect(() => {
     if (!visible) {
       setConfirming(false);
+      clearTimeout(idleTimerRef.current);
+      return;
     }
-  }, [visible]);
+    resetIdleTimer();
+    return () => clearTimeout(idleTimerRef.current);
+  }, [visible, resetIdleTimer]);
+
+  // Slow continuous positional drift while visible in HDR mode so text/buttons never hammer fixed subpixels.
+  useEffect(() => {
+    if (!visible) {
+      driftX.setValue(0);
+      driftY.setValue(0);
+      return;
+    }
+    const anim = Animated.loop(
+      Animated.sequence([
+        Animated.parallel([
+          Animated.timing(driftX, { toValue: 18, duration: 16_000, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+          Animated.timing(driftY, { toValue: -12, duration: 16_000, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        ]),
+        Animated.parallel([
+          Animated.timing(driftX, { toValue: -18, duration: 16_000, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+          Animated.timing(driftY, { toValue: 12, duration: 16_000, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        ]),
+      ])
+    );
+    anim.start();
+    return () => anim.stop();
+  }, [visible, driftX, driftY]);
 
   const headroom = displayMode?.currentEDRHeadroom ?? 1.0;
   const headroomText = `${headroom.toFixed(1)}×`;
@@ -97,85 +157,95 @@ export function HdrWarningModal({
       animationType="fade"
       visible={visible}
       onRequestClose={() => {
-        // Step 1 is strictly persistent (cannot be dismissed with Back/Menu).
-        // Step 2 allows backing out to Step 1 safely.
+        resetIdleTimer();
         if (confirming) {
           setConfirming(false);
         }
       }}
     >
       <View style={styles.root}>
-        <BlurView tint="systemChromeMaterialDark" intensity={95} style={StyleSheet.absoluteFill} />
+        <BlurView tint="systemChromeMaterialDark" intensity={92} style={StyleSheet.absoluteFill} />
         <View pointerEvents="none" style={styles.scrim} />
 
-        {!confirming ? (
-          <View key="hdr-step-1" style={styles.center}>
-            <View style={styles.iconWrap}>
-              <SymbolView
-                name="exclamationmark.triangle.fill"
-                size={76}
-                type="palette"
-                colors={['#1C1C1E', '#FFD60A']}
-                resizeMode="scaleAspectFit"
-              />
+        <Animated.View
+          style={[
+            styles.center,
+            { transform: [{ translateX: driftX }, { translateY: driftY }] },
+          ]}
+        >
+          {!confirming ? (
+            <View key="hdr-step-1" style={styles.inner}>
+              <View style={styles.iconWrap}>
+                <SymbolView
+                  name="exclamationmark.triangle.fill"
+                  size={72}
+                  type="palette"
+                  colors={['#141416', '#C9A92C']}
+                  resizeMode="scaleAspectFit"
+                />
+              </View>
+
+              <Text style={styles.title}>HDR Output Detected</Text>
+
+              <Text style={styles.body}>
+                Apple TV is displaying this gallery in HDR, which increases OLED image retention risk.
+                In Apple TV Settings, open{' '}
+                <Text style={styles.bodyBold}>Video and Audio → Match Content</Text> and turn on{' '}
+                <Text style={styles.bodyBold}>Match Dynamic Range</Text>, or set{' '}
+                <Text style={styles.bodyBold}>Format</Text> to{' '}
+                <Text style={styles.bodyBold}>4K SDR</Text>.
+              </Text>
+
+              <TVFocusGuideView autoFocus style={styles.btnStack}>
+                <TvAlertButton
+                  label={checking ? 'Checking Display…' : 'Check Again'}
+                  focusable={visible && !confirming}
+                  preferredFocus={visible && !confirming}
+                  onPress={onRecheck}
+                  onInteract={resetIdleTimer}
+                />
+                <TvAlertButton
+                  label="Disable Warning…"
+                  focusable={visible && !confirming}
+                  onPress={() => setConfirming(true)}
+                  onInteract={resetIdleTimer}
+                />
+              </TVFocusGuideView>
+
+              <Text style={styles.caption}>
+                {statusNote ?? `${matchText} · HDR Headroom ${headroomText} · Auto-blanks after 75s idle`}
+              </Text>
             </View>
+          ) : (
+            <View key="hdr-step-2" style={styles.inner}>
+              <Text style={styles.title}>Disable HDR Warning?</Text>
 
-            <Text style={styles.title}>HDR Output Detected</Text>
+              <Text style={styles.body}>
+                Paintings will display dimmed while HDR is active, and you can re-enable this alert
+                anytime in the Gallery menu.
+              </Text>
 
-            <Text style={styles.body}>
-              Apple TV is displaying this gallery in HDR, which increases OLED image retention risk.
-              In Apple TV Settings, open{' '}
-              <Text style={styles.bodyBold}>Video and Audio → Match Content</Text> and turn on{' '}
-              <Text style={styles.bodyBold}>Match Dynamic Range</Text>, or set{' '}
-              <Text style={styles.bodyBold}>Format</Text> to{' '}
-              <Text style={styles.bodyBold}>4K SDR</Text>.
-            </Text>
+              <TVFocusGuideView autoFocus style={styles.btnStack}>
+                <TvAlertButton
+                  label="Keep Warning On"
+                  focusable={visible && confirming}
+                  preferredFocus={visible && confirming}
+                  onPress={() => setConfirming(false)}
+                  onInteract={resetIdleTimer}
+                />
+                <TvAlertButton
+                  label="Disable Warning"
+                  destructive
+                  focusable={visible && confirming}
+                  onPress={onConfirmDisable}
+                  onInteract={resetIdleTimer}
+                />
+              </TVFocusGuideView>
 
-            <TVFocusGuideView autoFocus style={styles.btnStack}>
-              <TvAlertButton
-                label={checking ? 'Checking Display…' : 'Check Again'}
-                focusable={visible && !confirming}
-                preferredFocus={visible && !confirming}
-                onPress={onRecheck}
-              />
-              <TvAlertButton
-                label="Disable Warning…"
-                focusable={visible && !confirming}
-                onPress={() => setConfirming(true)}
-              />
-            </TVFocusGuideView>
-
-            <Text style={styles.caption}>
-              {statusNote ?? `${matchText} · HDR Headroom ${headroomText}`}
-            </Text>
-          </View>
-        ) : (
-          <View key="hdr-step-2" style={styles.center}>
-            <Text style={styles.title}>Disable HDR Warning?</Text>
-
-            <Text style={styles.body}>
-              Paintings will continue displaying in HDR while Match Dynamic Range is off, increasing
-              the risk of temporary image retention on OLED TVs.
-            </Text>
-
-            <TVFocusGuideView autoFocus style={styles.btnStack}>
-              <TvAlertButton
-                label="Keep Warning On"
-                focusable={visible && confirming}
-                preferredFocus={visible && confirming}
-                onPress={() => setConfirming(false)}
-              />
-              <TvAlertButton
-                label="Disable Warning"
-                destructive
-                focusable={visible && confirming}
-                onPress={onConfirmDisable}
-              />
-            </TVFocusGuideView>
-
-            <Text style={styles.caption}>Press Back to return</Text>
-          </View>
-        )}
+              <Text style={styles.caption}>Press Back to return</Text>
+            </View>
+          )}
+        </Animated.View>
       </View>
     </Modal>
   );
@@ -187,8 +257,12 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
   scrim: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(10, 10, 14, 0.38)',
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(6, 6, 10, 0.62)',
   },
   center: {
     flex: 1,
@@ -196,68 +270,83 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 260,
   },
+  inner: {
+    width: '100%',
+    alignItems: 'center',
+  },
   iconWrap: {
-    marginBottom: 32,
+    marginBottom: 28,
+    opacity: 0.88,
   },
   title: {
-    color: 'rgba(255, 255, 255, 0.96)',
-    fontSize: 56,
+    color: 'rgba(232, 232, 236, 0.86)',
+    fontSize: 54,
     fontWeight: '700',
     letterSpacing: -0.6,
     textAlign: 'center',
-    marginBottom: 24,
+    marginBottom: 22,
   },
   body: {
-    maxWidth: 1120,
-    color: 'rgba(255, 255, 255, 0.72)',
-    fontSize: 32,
+    maxWidth: 1100,
+    color: 'rgba(216, 218, 224, 0.68)',
+    fontSize: 31,
     fontWeight: '400',
-    lineHeight: 46,
+    lineHeight: 45,
     textAlign: 'center',
-    marginBottom: 60,
+    marginBottom: 54,
   },
   bodyBold: {
-    color: 'rgba(255, 255, 255, 0.94)',
+    color: 'rgba(236, 238, 244, 0.86)',
     fontWeight: '600',
   },
   btnStack: {
     width: 640,
-    gap: 22,
+    gap: 20,
   },
   btn: {
     width: '100%',
-    height: 88,
+    height: 86,
     borderRadius: 24,
     borderCurve: 'continuous',
-    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 32,
   },
+  /** Subdued OLED-safe focus highlight (avoids burning a 0.96 solid-white rectangle in HDR mode). */
   btnFocused: {
-    backgroundColor: 'rgba(255, 255, 255, 0.96)',
-    transform: [{ scale: 1.05 }],
-    boxShadow: '0px 24px 56px rgba(0, 0, 0, 0.52)',
+    backgroundColor: 'rgba(205, 210, 220, 0.30)',
+    borderColor: 'rgba(232, 236, 245, 0.68)',
+    transform: [{ scale: 1.04 }],
+    boxShadow: '0px 18px 44px rgba(0, 0, 0, 0.56)',
+  },
+  btnDestructiveFocused: {
+    backgroundColor: 'rgba(215, 58, 52, 0.30)',
+    borderColor: 'rgba(255, 110, 102, 0.72)',
+    transform: [{ scale: 1.04 }],
+    boxShadow: '0px 18px 44px rgba(0, 0, 0, 0.56)',
   },
   btnLabel: {
-    color: 'rgba(255, 255, 255, 0.92)',
-    fontSize: 31,
+    color: 'rgba(232, 234, 240, 0.80)',
+    fontSize: 30,
     fontWeight: '600',
     letterSpacing: -0.2,
   },
   btnLabelFocused: {
-    color: '#111113',
+    color: 'rgba(246, 248, 252, 0.94)',
   },
   btnLabelDestructive: {
-    color: '#FF453A',
+    color: 'rgba(235, 92, 84, 0.88)',
   },
   btnLabelDestructiveFocused: {
-    color: '#D70015',
+    color: 'rgba(255, 152, 146, 0.96)',
   },
   caption: {
-    marginTop: 48,
-    color: 'rgba(255, 255, 255, 0.44)',
-    fontSize: 24,
+    marginTop: 44,
+    color: 'rgba(216, 218, 224, 0.44)',
+    fontSize: 23,
     fontWeight: '400',
     textAlign: 'center',
   },

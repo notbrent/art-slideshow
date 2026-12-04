@@ -1,7 +1,7 @@
 import { BlurView } from 'expo-blur';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { SymbolView, type SFSymbol } from 'expo-symbols';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Animated,
   Modal,
@@ -15,19 +15,23 @@ import {
   type ViewStyle,
 } from 'react-native';
 
-import { formatArtist } from './ambiance';
+import type { TvDisplayModeInfo } from '../modules/tv-display-mode';
+import { formatArtist, type GalleryHoursMode, type SessionDuration } from './ambiance';
+import type { AuthoredExhibition, AuthoredExhibitionId } from './authoredExhibitions';
 import { museumDisplayName, type CatalogueEntry } from './catalogue';
-import type { ExhibitionId, GalleryFilters } from './curation';
+import { artistKey, type ExhibitionId, type GalleryFilters } from './curation';
 import { ExhibitionsOverlay } from './ExhibitionsOverlay';
+import { fetchMuseumCuratorNote, type MuseumCuratorNote } from './museumNotes';
 import type { PanelLayout } from './preferences';
+import { generateQrMatrix } from './qr';
 
 export type PlacardMode = 'hidden' | 'caption' | 'full' | 'exhibitions';
 
 const LIQUID_GLASS_SUPPORTED = isLiquidGlassAvailable();
 
-const DECK_WIDTH = 1080;
+const DECK_WIDTH = 1140;
 const CAPTION_WIDTH = 980;
-const SIDEBAR_WIDTH = 436;
+const SIDEBAR_WIDTH = 448;
 
 const SERIF_FONT = 'Georgia';
 
@@ -38,10 +42,6 @@ type GlassSurfaceProps = {
   children: ReactNode;
 };
 
-/**
- * Native tvOS 26+ Liquid Glass surface (`UIGlassEffect` via `expo-glass-effect`),
- * falling back cleanly to native `UIBlurEffect` (`expo-blur`) on older tvOS releases.
- */
 function GlassSurface({
   style,
   tintColor = 'rgba(20, 20, 24, 0.16)',
@@ -96,6 +96,44 @@ function TvIcon({
   );
 }
 
+/** Compact scannable QR code rendered in pure React Native Views for "Send to Phone". */
+function QrCodeView({ url, size = 132 }: { url: string; size?: number }) {
+  const matrix = useMemo(() => generateQrMatrix(url), [url]);
+  if (!matrix) return null;
+  const n = matrix.length;
+  const quiet = 2;
+  const total = n + quiet * 2;
+  const cell = Math.max(2, Math.floor(size / total));
+  const actual = cell * total;
+
+  return (
+    <View
+      style={{
+        width: actual,
+        height: actual,
+        backgroundColor: '#e6e2da',
+        padding: cell * quiet,
+        borderRadius: 10,
+      }}
+    >
+      {matrix.map((row, rIdx) => (
+        <View key={rIdx} style={{ flexDirection: 'row', height: cell }}>
+          {row.map((dark, cIdx) => (
+            <View
+              key={cIdx}
+              style={{
+                width: cell,
+                height: cell,
+                backgroundColor: dark ? '#111113' : 'transparent',
+              }}
+            />
+          ))}
+        </View>
+      ))}
+    </View>
+  );
+}
+
 type PlacardProps = {
   entry: CatalogueEntry;
   roomTitle: string;
@@ -106,11 +144,24 @@ type PlacardProps = {
   mode: PlacardMode;
   isFavorite: boolean;
   isHeld: boolean;
-  /** Subtle horizontal offset (in pt) used only on the brief auto-caption for OLED wear safety. */
+  lookCloser: boolean;
+  /** Number of works by the displayed artist in the catalogue (enables "More by This Artist"). */
+  artistWorkCount: number;
+  /** Subtle per-slide X/Y offsets (in pt) for the auto-caption (rendered inside the pixel-shift orbit). */
   jitterX: number;
-  /** Toast message rendered inside the modal layer while the full placard is open. */
+  jitterY: number;
+  /** Parent pixel-shift Animated values so the auto-caption moves WITH the OLED orbit. */
+  orbitX: Animated.Value;
+  orbitY: Animated.Value;
   toastMessage?: string | null;
   galleryFilters: GalleryFilters;
+  authoredExhibitions: readonly AuthoredExhibition[];
+  activeAuthoredShowTitle: string | null;
+  recentEntries: readonly CatalogueEntry[];
+  sessionDuration: SessionDuration;
+  galleryHours: GalleryHoursMode;
+  displayMode: TvDisplayModeInfo | null;
+  suppressHdrWarning: boolean;
   matchingCount: number;
   totalPaintingsCount: number;
   favoriteCount: number;
@@ -118,15 +169,23 @@ type PlacardProps = {
   onCycleFrame: () => void;
   onOpenExhibitions: () => void;
   onSelectExhibition: (id: Exclude<ExhibitionId, 'all'>) => void;
+  onStartAuthoredExhibition: (id: AuthoredExhibitionId) => void;
+  onStartEveningGallery: () => void;
+  onJumpToRecent: (entry: CatalogueEntry) => void;
   onCycleMuseum: () => void;
   onCycleSubject: () => void;
   onCycleOrientation: () => void;
   onCycleMood: () => void;
   onCyclePace: () => void;
+  onCycleSessionDuration: () => void;
+  onCycleGalleryHours: () => void;
+  onToggleHdrWarning: () => void;
   onToggleAutoCaption: () => void;
   onTogglePanelLayout: () => void;
   onToggleFavorite: () => void;
   onToggleHold: () => void;
+  onToggleLookCloser: () => void;
+  onMoreByArtist: () => void;
   onHideArtwork: () => void;
   onInteraction: () => void;
 };
@@ -174,7 +233,7 @@ function CircleActionButton({
         focused && styles.circleBtnFocused,
       ]}
     >
-      <TvIcon name={icon} size={22} color={iconColor} weight="regular" />
+      <TvIcon name={icon} size={21} color={iconColor} weight="regular" />
     </Pressable>
   );
 }
@@ -336,7 +395,7 @@ function SidebarAction({ icon, label, active, focusable, onPress, onFocus }: Sid
         focused && styles.sidebarActionFocused,
       ]}
     >
-      <TvIcon name={icon} size={22} color={iconColor} weight="regular" />
+      <TvIcon name={icon} size={21} color={iconColor} weight="regular" />
       <Text
         style={[
           styles.sidebarActionLabel,
@@ -351,12 +410,6 @@ function SidebarAction({ icon, label, active, focusable, onPress, onFocus }: Sid
   );
 }
 
-/**
- * Native Apple TV Liquid Glass museum placard with SF Symbols and two switchable full layouts:
- * - `deck`: Two-tier Apple TV+ player feel (artwork info + inline circular actions above a
- *   floating capsule settings bar).
- * - `sidebar`: Curator's left-edge vertical wall placard leaving the center & bottom unobstructed.
- */
 export function MuseumPlacard({
   entry,
   roomTitle,
@@ -367,9 +420,21 @@ export function MuseumPlacard({
   mode,
   isFavorite,
   isHeld,
+  lookCloser,
+  artistWorkCount,
   jitterX,
+  jitterY,
+  orbitX,
+  orbitY,
   toastMessage,
   galleryFilters,
+  authoredExhibitions,
+  activeAuthoredShowTitle,
+  recentEntries,
+  sessionDuration,
+  galleryHours,
+  displayMode,
+  suppressHdrWarning,
   matchingCount,
   totalPaintingsCount,
   favoriteCount,
@@ -377,15 +442,23 @@ export function MuseumPlacard({
   onCycleFrame,
   onOpenExhibitions,
   onSelectExhibition,
+  onStartAuthoredExhibition,
+  onStartEveningGallery,
+  onJumpToRecent,
   onCycleMuseum,
   onCycleSubject,
   onCycleOrientation,
   onCycleMood,
   onCyclePace,
+  onCycleSessionDuration,
+  onCycleGalleryHours,
+  onToggleHdrWarning,
   onToggleAutoCaption,
   onTogglePanelLayout,
   onToggleFavorite,
   onToggleHold,
+  onToggleLookCloser,
+  onMoreByArtist,
   onHideArtwork,
   onInteraction,
 }: PlacardProps) {
@@ -397,9 +470,13 @@ export function MuseumPlacard({
   const captionOpacity = useRef(new Animated.Value(0)).current;
   const modalOpacity = useRef(new Animated.Value(0)).current;
   const [focusHint, setFocusHint] = useState('Cycle museum frame style');
+  const [showCuratorNote, setShowCuratorNote] = useState(false);
+  const [curatorNote, setCuratorNote] = useState<MuseumCuratorNote | null>(null);
 
   const artist = formatArtist(entry.artist);
+  const primaryArtistName = artistKey(entry.artist);
   const museumName = museumDisplayName(entry.source);
+  const canFilterByArtist = Boolean(primaryArtistName && (artistWorkCount >= 2 || galleryFilters.artist));
 
   useEffect(() => {
     Animated.timing(captionOpacity, {
@@ -417,8 +494,20 @@ export function MuseumPlacard({
         duration: 140,
         useNativeDriver: true,
       }).start();
+    } else {
+      setShowCuratorNote(false);
     }
   }, [isModalOpen, modalOpacity]);
+
+  useEffect(() => {
+    if (!isFull || !showCuratorNote) return;
+    const ctrl = new AbortController();
+    setCuratorNote(null);
+    void fetchMuseumCuratorNote(entry, ctrl.signal).then((note) => {
+      if (!ctrl.signal.aborted) setCuratorNote(note);
+    });
+    return () => ctrl.abort();
+  }, [entry, isFull, showCuratorNote]);
 
   useEffect(() => {
     if (isFull) {
@@ -436,17 +525,20 @@ export function MuseumPlacard({
     .join('  ·  ');
   const accessibilityLabel = [entry.title, ...subtitleParts, museumName].join('. ');
 
-  const deckWidth = Math.min(DECK_WIDTH, Math.max(780, screenWidth - 160));
+  const deckWidth = Math.min(DECK_WIDTH, Math.max(820, screenWidth - 140));
   const captionWidth = Math.min(CAPTION_WIDTH, Math.max(680, screenWidth - 160));
   const deckScale = deckWidth / DECK_WIDTH;
-  const segFrameWidth = Math.floor(398 * deckScale);
-  const segCollectionWidth = Math.floor(398 * deckScale);
-  const segCaptionWidth = Math.floor(260 * deckScale);
+  const segFrameWidth = Math.floor(410 * deckScale);
+  const segCollectionWidth = Math.floor(410 * deckScale);
+  const segCaptionWidth = Math.floor(294 * deckScale);
 
   const handleFocus = (hint: string) => {
     setFocusHint(hint);
     onInteraction();
   };
+
+  const combinedCaptionX = Animated.add(orbitX, jitterX);
+  const combinedCaptionY = Animated.add(orbitY, jitterY);
 
   return (
     <>
@@ -459,7 +551,7 @@ export function MuseumPlacard({
           styles.placardWrap,
           {
             opacity: captionOpacity,
-            transform: [{ translateX: jitterX }],
+            transform: [{ translateX: combinedCaptionX }, { translateY: combinedCaptionY }],
           },
         ]}
       >
@@ -476,10 +568,11 @@ export function MuseumPlacard({
             </Text>
           </View>
           <View style={styles.captionRightCol}>
-            {isFavorite && <TvIcon name="heart.fill" size={16} color="#f1d096" />}
-            {isHeld && <TvIcon name="pause.fill" size={15} color="#f1d096" />}
+            {isFavorite && <TvIcon name="heart.fill" size={16} color="#d9bc88" />}
+            {isHeld && <TvIcon name="pause.fill" size={15} color="#d9bc88" />}
+            {lookCloser && <TvIcon name="magnifyingglass" size={15} color="#d9bc88" />}
             <View style={styles.captionHintRow}>
-              <TvIcon name="chevron.down" size={13} color="rgba(232, 226, 216, 0.64)" />
+              <TvIcon name="chevron.down" size={13} color="rgba(220, 214, 204, 0.56)" />
               <Text style={styles.captionHint}>for options</Text>
             </View>
           </View>
@@ -509,22 +602,54 @@ export function MuseumPlacard({
               key="panel-exhibitions"
               GlassSurface={GlassSurface}
               filters={galleryFilters}
+              authoredExhibitions={authoredExhibitions}
+              activeAuthoredShowTitle={activeAuthoredShowTitle}
+              recentEntries={recentEntries}
+              sessionDuration={sessionDuration}
+              galleryHours={galleryHours}
+              displayMode={displayMode}
+              suppressHdrWarning={suppressHdrWarning}
               matchingCount={matchingCount}
               totalPaintingsCount={totalPaintingsCount}
               favoriteCount={favoriteCount}
               visible={isExhibitions}
               onSelectExhibition={onSelectExhibition}
+              onStartAuthoredExhibition={onStartAuthoredExhibition}
+              onStartEveningGallery={onStartEveningGallery}
+              onJumpToRecent={onJumpToRecent}
               onCycleMuseum={onCycleMuseum}
               onCycleSubject={onCycleSubject}
               onCycleOrientation={onCycleOrientation}
               onCycleMood={onCycleMood}
               onCyclePace={onCyclePace}
+              onCycleSessionDuration={onCycleSessionDuration}
+              onCycleGalleryHours={onCycleGalleryHours}
+              onToggleHdrWarning={onToggleHdrWarning}
               onInteraction={onInteraction}
             />
           ) : panelLayout === 'deck' ? (
             <View key="panel-deck" style={[styles.deckStack, { width: deckWidth }]}>
-              {/* Upper Liquid Glass Artwork Card + Inline Circular Quick Actions */}
-              {/* Full-width TVFocusGuideView ensures pressing Up from ANY bottom segment (Frame, Collection, Auto Title) moves focus cleanly into the action buttons above. */}
+              {/* On-demand Curator's Note & Scannable QR ("Send to Phone") drawer */}
+              {showCuratorNote && (
+                <GlassSurface tintColor="rgba(16, 16, 20, 0.34)" style={styles.noteCard}>
+                  <View style={styles.noteTextCol}>
+                    <Text style={styles.noteEyebrow}>CURATOR'S NOTE · SEND TO PHONE</Text>
+                    <Text style={styles.noteBody} numberOfLines={4}>
+                      {curatorNote?.summary ?? 'Loading museum curator note…'}
+                    </Text>
+                    {(curatorNote?.dimensions || curatorNote?.provenance) && (
+                      <Text style={styles.noteSub} numberOfLines={2}>
+                        {[curatorNote.dimensions, curatorNote.provenance].filter(Boolean).join(' · ')}
+                      </Text>
+                    )}
+                    <Text style={styles.noteScanHint}>
+                      Scan QR with iPhone Camera to open official museum record
+                    </Text>
+                  </View>
+                  {curatorNote?.webUrl && <QrCodeView url={curatorNote.webUrl} size={132} />}
+                </GlassSurface>
+              )}
+
               <TVFocusGuideView autoFocus style={styles.deckRowGuide}>
                 <GlassSurface
                   tintColor="rgba(18, 18, 22, 0.18)"
@@ -532,11 +657,12 @@ export function MuseumPlacard({
                 >
                   <View style={styles.deckInfoTextCol}>
                     <View style={styles.eyebrowRow}>
-                      <Text style={styles.eyebrow}>
+                      <Text style={styles.eyebrow} numberOfLines={1}>
                         {`${roomTitle.toUpperCase()}  ·  ${museumName.toUpperCase()}`}
                       </Text>
                       {isFavorite && <Text style={styles.badge}>SAVED</Text>}
-                      {isHeld && <Text style={styles.badge}>HELD</Text>}
+                      {isHeld && <Text style={styles.badge}>STUDY</Text>}
+                      {lookCloser && <Text style={styles.badge}>DETAIL</Text>}
                     </View>
                     <Text style={styles.deckTitle} numberOfLines={1}>
                       {entry.title || 'Untitled'}
@@ -557,12 +683,56 @@ export function MuseumPlacard({
                       }
                     />
                     <CircleActionButton
+                      icon="magnifyingglass"
+                      active={lookCloser}
+                      focusable={isFull}
+                      onPress={onToggleLookCloser}
+                      onFocus={() =>
+                        handleFocus(
+                          lookCloser
+                            ? 'Exit Look Closer 4K brushwork tour'
+                            : 'Look Closer — slow 4K brushwork detail tour (OLED-safe motion)'
+                        )
+                      }
+                    />
+                    <CircleActionButton
                       icon={isHeld ? 'play.fill' : 'pause.fill'}
                       active={isHeld}
                       focusable={isFull}
                       onPress={onToggleHold}
                       onFocus={() =>
-                        handleFocus(isHeld ? 'Resume slideshow' : 'Hold artwork for 30 min')
+                        handleFocus(
+                          isHeld
+                            ? 'Resume automatic rotation'
+                            : 'Study artwork (up to 5-min OLED safety limit)'
+                        )
+                      }
+                    />
+                    {canFilterByArtist && (
+                      <CircleActionButton
+                        icon="person.crop.rectangle"
+                        active={Boolean(galleryFilters.artist)}
+                        focusable={isFull}
+                        onPress={onMoreByArtist}
+                        onFocus={() =>
+                          handleFocus(
+                            galleryFilters.artist
+                              ? `Showing works by ${galleryFilters.artist} (Select to return to All)`
+                              : `More by ${primaryArtistName} (${artistWorkCount} works)`
+                          )
+                        }
+                      />
+                    )}
+                    <CircleActionButton
+                      icon="qrcode"
+                      active={showCuratorNote}
+                      focusable={isFull}
+                      onPress={() => {
+                        setShowCuratorNote((prev) => !prev);
+                        onInteraction();
+                      }}
+                      onFocus={() =>
+                        handleFocus('Curator note & QR code to open museum page on your phone')
                       }
                     />
                     <CircleActionButton
@@ -581,7 +751,6 @@ export function MuseumPlacard({
                 </GlassSurface>
               </TVFocusGuideView>
 
-              {/* Lower Floating Liquid Glass Capsule Settings Dock */}
               <TVFocusGuideView autoFocus style={styles.deckRowGuide}>
                 <GlassSurface
                   tintColor="rgba(18, 18, 22, 0.22)"
@@ -595,7 +764,9 @@ export function MuseumPlacard({
                     focusable={isFull}
                     preferredFocus={isFull}
                     onPress={onCycleFrame}
-                    onFocus={() => handleFocus('Cycle through 8 museum frames (incl. 16:9 Fill OLED)')}
+                    onFocus={() =>
+                      handleFocus('Cycle through 9 museum frames (incl. 16:9 Fill & Gallery Diptych OLED)')
+                    }
                   />
                   <DeckSegment
                     icon="square.stack"
@@ -604,7 +775,9 @@ export function MuseumPlacard({
                     width={segCollectionWidth}
                     focusable={isFull}
                     onPress={onOpenExhibitions}
-                    onFocus={() => handleFocus('Browse Curated Exhibitions & filters (Museums, Subject, Fit, Mood, Pace)')}
+                    onFocus={() =>
+                      handleFocus('Browse Exhibitions, Authored Shows, Gallery Hours, Stop Timer & Filters')
+                    }
                   />
                   <DeckSegment
                     icon="text.bubble"
@@ -616,7 +789,7 @@ export function MuseumPlacard({
                     onFocus={() =>
                       handleFocus(
                         autoCaption
-                          ? 'Showing brief title on slide change (Select to hide)'
+                          ? 'Showing brief title on slide/room change (Select to hide)'
                           : 'Title hidden on slide change (Select to enable)'
                       )
                     }
@@ -637,9 +810,9 @@ export function MuseumPlacard({
             >
               <View style={styles.sidebarTop}>
                 <View style={styles.eyebrowRow}>
-                  <Text style={styles.eyebrow}>{roomTitle.toUpperCase()}</Text>
+                  <Text style={styles.eyebrow} numberOfLines={1}>{roomTitle.toUpperCase()}</Text>
                   {isFavorite && <Text style={styles.badge}>SAVED</Text>}
-                  {isHeld && <Text style={styles.badge}>HELD</Text>}
+                  {isHeld && <Text style={styles.badge}>STUDY</Text>}
                 </View>
                 <Text style={styles.sidebarTitle} numberOfLines={3}>
                   {entry.title || 'Untitled'}
@@ -654,6 +827,19 @@ export function MuseumPlacard({
                 )}
                 <Text style={styles.sidebarSource}>{`${museumName} · CC0`}</Text>
 
+                {showCuratorNote && (
+                  <View style={styles.sidebarNoteBox}>
+                    <Text style={styles.sidebarNoteText} numberOfLines={4}>
+                      {curatorNote?.summary ?? 'Loading museum note…'}
+                    </Text>
+                    {curatorNote?.webUrl && (
+                      <View style={styles.sidebarQrWrap}>
+                        <QrCodeView url={curatorNote.webUrl} size={108} />
+                      </View>
+                    )}
+                  </View>
+                )}
+
                 <View style={styles.sidebarList}>
                   <SidebarRow
                     icon="aspectratio"
@@ -662,7 +848,7 @@ export function MuseumPlacard({
                     focusable={isFull}
                     preferredFocus={isFull}
                     onPress={onCycleFrame}
-                    onFocus={() => handleFocus('Cycle through 8 museum frames (incl. 16:9 Fill OLED)')}
+                    onFocus={() => handleFocus('Cycle through 9 museum frames')}
                   />
                   <SidebarRow
                     icon="square.stack"
@@ -670,7 +856,26 @@ export function MuseumPlacard({
                     value={collectionLabel}
                     focusable={isFull}
                     onPress={onOpenExhibitions}
-                    onFocus={() => handleFocus('Browse Curated Exhibitions & filters')}
+                    onFocus={() => handleFocus('Browse Exhibitions, Shows & OLED settings')}
+                  />
+                  <SidebarRow
+                    icon="magnifyingglass"
+                    label="Look Closer"
+                    value={lookCloser ? 'On' : 'Off'}
+                    focusable={isFull}
+                    onPress={onToggleLookCloser}
+                    onFocus={() => handleFocus('Toggle 4K brushwork detail tour')}
+                  />
+                  <SidebarRow
+                    icon="qrcode"
+                    label="Museum Note & QR"
+                    value={showCuratorNote ? 'Hide' : 'Show'}
+                    focusable={isFull}
+                    onPress={() => {
+                      setShowCuratorNote((prev) => !prev);
+                      onInteraction();
+                    }}
+                    onFocus={() => handleFocus('Show curator note & scan QR on phone')}
                   />
                   <SidebarRow
                     icon="text.bubble"
@@ -703,11 +908,11 @@ export function MuseumPlacard({
                   />
                   <SidebarAction
                     icon={isHeld ? 'play.fill' : 'pause.fill'}
-                    label={isHeld ? 'Resume' : 'Hold'}
+                    label={isHeld ? 'Resume' : 'Study'}
                     active={isHeld}
                     focusable={isFull}
                     onPress={onToggleHold}
-                    onFocus={() => handleFocus('Hold or resume slideshow')}
+                    onFocus={() => handleFocus('Study artwork (5m max OLED cap)')}
                   />
                   <SidebarAction
                     icon="eye.slash"
@@ -767,7 +972,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     right: 0,
-    bottom: 54,
+    bottom: 58,
     alignItems: 'center',
     zIndex: 10,
   },
@@ -787,13 +992,13 @@ const styles = StyleSheet.create({
   },
   captionTitle: {
     fontFamily: SERIF_FONT,
-    color: '#faf7f1',
+    color: 'rgba(244, 240, 232, 0.82)',
     fontSize: 25,
     fontWeight: '400',
     lineHeight: 31,
   },
   captionMeta: {
-    color: 'rgba(236, 231, 222, 0.78)',
+    color: 'rgba(224, 218, 208, 0.70)',
     fontSize: 17,
     marginTop: 2,
   },
@@ -808,7 +1013,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   captionHint: {
-    color: 'rgba(232, 226, 216, 0.64)',
+    color: 'rgba(220, 214, 204, 0.56)',
     fontSize: 15,
     letterSpacing: 0.2,
   },
@@ -823,6 +1028,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     letterSpacing: 1.9,
+    flexShrink: 1,
   },
   badge: {
     color: '#f1d096',
@@ -830,8 +1036,43 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 1.4,
   },
-
-  /* ===== Layout 1: Two-Tier Apple TV+ Bottom Deck ===== */
+  noteCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 24,
+    borderRadius: 24,
+    borderCurve: 'continuous',
+    paddingHorizontal: 26,
+    paddingVertical: 20,
+    marginBottom: 12,
+  },
+  noteTextCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  noteEyebrow: {
+    color: 'rgba(241, 208, 150, 0.84)',
+    fontSize: 13,
+    fontWeight: '700',
+    letterSpacing: 1.6,
+    marginBottom: 6,
+  },
+  noteBody: {
+    color: 'rgba(244, 240, 232, 0.88)',
+    fontSize: 18,
+    lineHeight: 25,
+  },
+  noteSub: {
+    color: 'rgba(226, 220, 210, 0.62)',
+    fontSize: 14,
+    marginTop: 6,
+  },
+  noteScanHint: {
+    color: 'rgba(226, 220, 210, 0.48)',
+    fontSize: 14,
+    marginTop: 8,
+  },
   exhibitionsBackdrop: {
     flex: 1,
     backgroundColor: 'transparent',
@@ -841,7 +1082,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
     justifyContent: 'flex-end',
     alignItems: 'center',
-    paddingBottom: 44,
+    paddingBottom: 42,
   },
   deckStack: {
     alignItems: 'stretch',
@@ -853,11 +1094,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 24,
+    gap: 20,
     borderRadius: 28,
     borderCurve: 'continuous',
-    paddingHorizontal: 30,
-    paddingVertical: 20,
+    paddingHorizontal: 28,
+    paddingVertical: 18,
   },
   deckInfoTextCol: {
     flex: 1,
@@ -866,25 +1107,25 @@ const styles = StyleSheet.create({
   deckTitle: {
     fontFamily: SERIF_FONT,
     color: '#fcfaf5',
-    fontSize: 32,
+    fontSize: 31,
     fontWeight: '400',
-    lineHeight: 38,
+    lineHeight: 37,
     marginBottom: 4,
   },
   deckMeta: {
     color: 'rgba(244, 240, 232, 0.82)',
-    fontSize: 18,
-    lineHeight: 24,
+    fontSize: 17,
+    lineHeight: 23,
   },
   deckActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
   },
   circleBtn: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     backgroundColor: 'rgba(255, 255, 255, 0.10)',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.10)',
@@ -896,7 +1137,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(241, 208, 150, 0.48)',
   },
   circleBtnFocused: {
-    backgroundColor: 'rgba(255, 255, 255, 0.96)',
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
     borderColor: '#ffffff',
   },
   deckCapsule: {
@@ -920,7 +1161,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   deckSegmentFocused: {
-    backgroundColor: 'rgba(255, 255, 255, 0.96)',
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
   },
   deckSegLeft: {
     flexDirection: 'row',
@@ -961,58 +1202,71 @@ const styles = StyleSheet.create({
     color: 'rgba(240, 234, 224, 0.46)',
     fontSize: 14,
   },
-
-  /* ===== Layout 2: Curator's Wall Sidebar ===== */
   sidebarBackdrop: {
     flex: 1,
     backgroundColor: 'transparent',
     justifyContent: 'center',
     alignItems: 'flex-start',
     paddingLeft: 48,
-    paddingVertical: 56,
+    paddingVertical: 44,
   },
   sidebarCard: {
     width: SIDEBAR_WIDTH,
     borderRadius: 32,
     borderCurve: 'continuous',
-    paddingHorizontal: 28,
-    paddingTop: 30,
-    paddingBottom: 24,
+    paddingHorizontal: 26,
+    paddingTop: 26,
+    paddingBottom: 22,
   },
   sidebarTop: {},
   sidebarTitle: {
     fontFamily: SERIF_FONT,
     color: '#fcfaf5',
-    fontSize: 34,
+    fontSize: 32,
     fontWeight: '400',
-    lineHeight: 42,
+    lineHeight: 39,
     marginBottom: 8,
   },
   sidebarMeta: {
     color: 'rgba(244, 240, 232, 0.86)',
-    fontSize: 20,
-    lineHeight: 26,
+    fontSize: 19,
+    lineHeight: 25,
   },
   sidebarDetail: {
     color: 'rgba(226, 220, 210, 0.64)',
-    fontSize: 16,
-    lineHeight: 22,
+    fontSize: 15,
+    lineHeight: 21,
     marginTop: 4,
   },
   sidebarSource: {
     color: 'rgba(235, 228, 215, 0.48)',
     fontSize: 14,
-    marginTop: 10,
+    marginTop: 8,
+  },
+  sidebarNoteBox: {
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    gap: 10,
+  },
+  sidebarNoteText: {
+    color: 'rgba(238, 232, 222, 0.82)',
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  sidebarQrWrap: {
+    alignSelf: 'flex-start',
   },
   sidebarList: {
-    marginTop: 26,
-    gap: 9,
+    marginTop: 18,
+    gap: 8,
   },
   sidebarRow: {
-    height: 58,
-    borderRadius: 15,
+    height: 52,
+    borderRadius: 14,
     borderCurve: 'continuous',
-    paddingHorizontal: 18,
+    paddingHorizontal: 16,
     backgroundColor: 'rgba(255, 255, 255, 0.06)',
     flexDirection: 'row',
     alignItems: 'center',
@@ -1020,7 +1274,7 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   sidebarRowFocused: {
-    backgroundColor: 'rgba(255, 255, 255, 0.96)',
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
   },
   sidebarRowLeft: {
     flexDirection: 'row',
@@ -1029,7 +1283,7 @@ const styles = StyleSheet.create({
   },
   sidebarRowLabel: {
     color: '#faf7f1',
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: '500',
   },
   sidebarRowLabelFocused: {
@@ -1038,7 +1292,7 @@ const styles = StyleSheet.create({
   },
   sidebarRowValue: {
     color: 'rgba(238, 232, 222, 0.72)',
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '500',
     flexShrink: 1,
     textAlign: 'right',
@@ -1048,8 +1302,8 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   sidebarBottom: {
-    marginTop: 24,
-    paddingTop: 18,
+    marginTop: 18,
+    paddingTop: 14,
     borderTopWidth: 1,
     borderTopColor: 'rgba(255, 255, 255, 0.12)',
   },
@@ -1059,19 +1313,19 @@ const styles = StyleSheet.create({
   },
   sidebarAction: {
     flex: 1,
-    height: 70,
-    borderRadius: 15,
+    height: 64,
+    borderRadius: 14,
     borderCurve: 'continuous',
     backgroundColor: 'rgba(255, 255, 255, 0.06)',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
+    gap: 4,
   },
   sidebarActionActive: {
     backgroundColor: 'rgba(241, 208, 150, 0.20)',
   },
   sidebarActionFocused: {
-    backgroundColor: 'rgba(255, 255, 255, 0.96)',
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
   },
   sidebarActionLabel: {
     color: 'rgba(240, 235, 226, 0.80)',
@@ -1086,16 +1340,14 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   sidebarCloseHint: {
-    marginTop: 14,
+    marginTop: 12,
     textAlign: 'center',
     color: 'rgba(238, 232, 222, 0.44)',
     fontSize: 14,
   },
-
-  /* ===== Status Toast ===== */
   toastWrap: {
     position: 'absolute',
-    top: 50,
+    top: 46,
     left: 0,
     right: 0,
     alignItems: 'center',

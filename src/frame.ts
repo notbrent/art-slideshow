@@ -4,6 +4,7 @@ import { MAX_CENTER_JITTER, MIN_PLACEMENT_SCALE, placement, type Placement } fro
 export type FrameMode =
   | 'ambient-glow'
   | 'fill-screen'
+  | 'diptych'
   | 'walnut-floater'
   | 'oak-linen'
   | 'brushed-brass'
@@ -14,6 +15,7 @@ export type FrameMode =
 export const FRAME_MODES: readonly FrameMode[] = [
   'ambient-glow',
   'fill-screen',
+  'diptych',
   'walnut-floater',
   'oak-linen',
   'brushed-brass',
@@ -25,6 +27,7 @@ export const FRAME_MODES: readonly FrameMode[] = [
 export const FRAME_MODE_LABELS: Record<FrameMode, string> = {
   'ambient-glow': 'Ambient Glow',
   'fill-screen': '16:9 Fill (OLED)',
+  diptych: 'Gallery Diptych (OLED)',
   'walnut-floater': 'Walnut Floater',
   'oak-linen': 'White Oak & Linen',
   'brushed-brass': 'Brushed Brass',
@@ -89,6 +92,8 @@ export type MatStyle = {
   railMaterial?: RailMaterial;
   /** Surrounding gallery wall color for framed or wall-hung layouts. */
   wallColor?: string;
+  /** Extra OLED brightness ceiling applied only over bright cream mats & bevels (0..0.35). */
+  matLuminanceCap?: number;
 };
 
 /** Deep matte OLED-friendly archival charcoal & museum dark mats. */
@@ -171,7 +176,7 @@ export const WALNUT_FLOATER_STYLES: readonly MatStyle[] = [
   },
 ];
 
-/** Scandinavian oiled White Oak hardwood frames paired with woven Belgian linen mats & 8-ply bevel cuts. */
+/** Scandinavian oiled White Oak hardwood frames paired with OLED-capped woven Belgian linen mats. */
 export const OAK_LINEN_STYLES: readonly MatStyle[] = [
   {
     id: 'oak-warm-linen',
@@ -186,6 +191,7 @@ export const OAK_LINEN_STYLES: readonly MatStyle[] = [
     bevelCoreLight: '#efeae0',
     bevelCoreShadow: '#9e9586',
     recessDepth: 'deep',
+    matLuminanceCap: 0.24,
   },
   {
     id: 'oak-antique-ivory',
@@ -200,6 +206,7 @@ export const OAK_LINEN_STYLES: readonly MatStyle[] = [
     bevelCoreLight: '#f4efe6',
     bevelCoreShadow: '#a8a092',
     recessDepth: 'deep',
+    matLuminanceCap: 0.26,
   },
   {
     id: 'oak-flax-oatmeal',
@@ -214,6 +221,7 @@ export const OAK_LINEN_STYLES: readonly MatStyle[] = [
     bevelCoreLight: '#e9e2d6',
     bevelCoreShadow: '#92897a',
     recessDepth: 'deep',
+    matLuminanceCap: 0.22,
   },
 ];
 
@@ -246,6 +254,7 @@ export const BRUSHED_BRASS_STYLES: readonly MatStyle[] = [
     bevelCoreLight: '#f1ece2',
     bevelCoreShadow: '#a19889',
     recessDepth: 'deep',
+    matLuminanceCap: 0.25,
   },
   {
     id: 'brass-prussian-mat',
@@ -325,7 +334,7 @@ export const AMBIENT_GLOW_STYLES: readonly MatStyle[] = [
   },
 ];
 
-const MODE_STYLE_POOLS: Record<Exclude<FrameMode, 'full-bleed' | 'fill-screen'>, readonly MatStyle[]> = {
+const MODE_STYLE_POOLS: Record<Exclude<FrameMode, 'full-bleed' | 'fill-screen' | 'diptych'>, readonly MatStyle[]> = {
   'ambient-glow': AMBIENT_GLOW_STYLES,
   'walnut-floater': WALNUT_FLOATER_STYLES,
   'oak-linen': OAK_LINEN_STYLES,
@@ -339,13 +348,23 @@ const MODE_STYLE_POOLS: Record<Exclude<FrameMode, 'full-bleed' | 'fill-screen'>,
  */
 export const FULL_SCREEN_FILL_THRESHOLD = 0.94;
 
+export type VignetteOffset = { x: number; y: number };
+
 export type ArtworkLayout =
   | { kind: 'full-bleed'; placement: Placement }
   | { kind: 'fill-screen' }
   | {
+      kind: 'diptych';
+      leftRect: Placement;
+      rightRect: Placement;
+      style: MatStyle;
+      vignetteOffset: VignetteOffset;
+    }
+  | {
       kind: 'mat';
       placement: Placement;
       style: MatStyle;
+      vignetteOffset: VignetteOffset;
     }
   | {
       kind: 'floater';
@@ -354,6 +373,7 @@ export type ArtworkLayout =
       railWidth: number;
       gapWidth: number;
       style: MatStyle;
+      vignetteOffset: VignetteOffset;
     }
   | {
       kind: 'framed-mat';
@@ -361,16 +381,19 @@ export type ArtworkLayout =
       artworkRect: Placement;
       railWidth: number;
       style: MatStyle;
+      vignetteOffset: VignetteOffset;
     }
   | {
       kind: 'wall-canvas';
       canvasRect: Placement;
       style: MatStyle;
+      vignetteOffset: VignetteOffset;
     }
   | {
       kind: 'ambient-glow';
       canvasRect: Placement;
       style: MatStyle;
+      vignetteOffset: VignetteOffset;
     };
 
 /** Returns true when fitting `image` into `screen` leaves less than ~6% empty margin. */
@@ -387,7 +410,12 @@ export function pickFrameStyle(
   previousId?: string,
   random: () => number = Math.random
 ): MatStyle {
-  const source = mode === 'full-bleed' || mode === 'fill-screen' ? OBSIDIAN_MAT_STYLES : MODE_STYLE_POOLS[mode];
+  const source =
+    mode === 'full-bleed' || mode === 'fill-screen'
+      ? OBSIDIAN_MAT_STYLES
+      : mode === 'diptych'
+        ? SALON_WALL_STYLES
+        : MODE_STYLE_POOLS[mode];
   const candidates = previousId ? source.filter((s) => s.id !== previousId) : source;
   const pool = candidates.length > 0 ? candidates : source;
   const index = Math.min(pool.length - 1, Math.floor(random() * pool.length));
@@ -398,12 +426,14 @@ function centeredRectWithSubtleOledShift(
   width: number,
   height: number,
   screen: Size,
-  random: () => number
+  random: () => number,
+  jitterMultiplier = 1
 ): Placement {
   const centerX = Math.max(0, (screen.width - width) / 2);
   const centerY = Math.max(0, (screen.height - height) / 2);
-  const maxShiftX = Math.min(centerX, screen.width * MAX_CENTER_JITTER);
-  const maxShiftY = Math.min(centerY, screen.height * MAX_CENTER_JITTER);
+  const jitterFraction = MAX_CENTER_JITTER * jitterMultiplier;
+  const maxShiftX = Math.min(centerX, screen.width * jitterFraction);
+  const maxShiftY = Math.min(centerY, screen.height * jitterFraction);
   return {
     left: centerX + (random() * 2 - 1) * maxShiftX,
     top: centerY + (random() * 2 - 1) * maxShiftY,
@@ -412,11 +442,22 @@ function centeredRectWithSubtleOledShift(
   };
 }
 
+/** Computes a subtle vignette/spotlight anchor offset following the jittered artwork rect so the center doesn't wear faster. */
+function vignetteOffsetForRect(rect: Placement, screen: Size, random: () => number): VignetteOffset {
+  const rectCenterX = rect.left + rect.width / 2;
+  const rectCenterY = rect.top + rect.height / 2;
+  const dx = (rectCenterX - screen.width / 2) + (random() * 2 - 1) * screen.width * 0.03;
+  const dy = (rectCenterY - screen.height / 2) + (random() * 2 - 1) * screen.height * 0.03;
+  return {
+    x: Math.round(dx),
+    y: Math.round(dy),
+  };
+}
+
 /**
  * Computes an architectural, museum-authentic layout for `image` on `screen`.
- * Uses real directional wood/brass textures, tactile linen mats, physical shadow gaps,
- * 8-ply conservation bevel cuts, and imperceptible OLED pixel shift (±0.5%) so every work
- * hangs visually dead-center.
+ * Uses real directional wood/brass textures, OLED-capped linen mats, 2-up portrait diptychs,
+ * anchored vignettes, and expanded anti-stacking variation when orientation filters are locked.
  */
 export function computeArtworkLayout(
   image: Size,
@@ -425,12 +466,19 @@ export function computeArtworkLayout(
     mode?: FrameMode;
     previousStyleId?: string;
     isPainting?: boolean;
+    /** True when the user locked Orientation (Landscape or Portrait), widening jitter to prevent edge stacking. */
+    orientationLocked?: boolean;
+    /** Companion portrait dimensions when rendering 2-up Gallery Diptych mode. */
+    companionSize?: Size;
     random?: () => number;
   } = {}
 ): ArtworkLayout {
   const mode = options.mode ?? 'ambient-glow';
   const random = options.random ?? Math.random;
   const isPainting = options.isPainting ?? false;
+  const orientationLocked = options.orientationLocked ?? false;
+  const minScale = orientationLocked ? 0.83 : MIN_PLACEMENT_SCALE;
+  const jitterMul = orientationLocked ? 1.5 : 1;
 
   if (mode === 'full-bleed') {
     return {
@@ -445,6 +493,68 @@ export function computeArtworkLayout(
     };
   }
 
+  // 2-Up Gallery Diptych: pairs two portrait paintings side-by-side filling the 16:9 canvas with zero pillarbox voids.
+  if (mode === 'diptych') {
+    const style = pickFrameStyle('diptych', options.previousStyleId, random);
+    if (options.companionSize && image.height > image.width * 1.02) {
+      const marginX = Math.round(screen.width * 0.055);
+      const marginY = Math.round(screen.height * 0.075);
+      const gap = Math.round(screen.width * (0.028 + random() * 0.012));
+      const slotW = Math.max(1, (screen.width - marginX * 2 - gap) / 2);
+      const slotH = Math.max(1, screen.height - marginY * 2);
+
+      const scaleA = Math.min(1, fitScale(image, { width: slotW, height: slotH })) * (0.92 + random() * 0.08);
+      const scaleB =
+        Math.min(1, fitScale(options.companionSize, { width: slotW, height: slotH })) * (0.92 + random() * 0.08);
+      const wA = image.width * scaleA;
+      const hA = image.height * scaleA;
+      const wB = options.companionSize.width * scaleB;
+      const hB = options.companionSize.height * scaleB;
+
+      const totalW = wA + gap + wB;
+      const maxH = Math.max(hA, hB);
+      const groupRect = centeredRectWithSubtleOledShift(totalW, maxH, screen, random, jitterMul);
+
+      return {
+        kind: 'diptych',
+        leftRect: {
+          left: groupRect.left,
+          top: groupRect.top + (maxH - hA) / 2,
+          width: wA,
+          height: hA,
+        },
+        rightRect: {
+          left: groupRect.left + wA + gap,
+          top: groupRect.top + (maxH - hB) / 2,
+          width: wB,
+          height: hB,
+        },
+        style,
+        vignetteOffset: vignetteOffsetForRect(groupRect, screen, random),
+      };
+    }
+
+    // Landscape work while in Diptych mode falls back gracefully to softened Ambient Glow.
+    const ambientStyle = pickFrameStyle('ambient-glow', options.previousStyleId, random);
+    const maxW = Math.max(1, screen.width * 0.86);
+    const maxH = Math.max(1, screen.height * 0.86);
+    const fitted = Math.min(1, fitScale(image, { width: maxW, height: maxH }));
+    const scale = fitted * (minScale + random() * (1 - minScale));
+    const canvasRect = centeredRectWithSubtleOledShift(
+      image.width * scale,
+      image.height * scale,
+      screen,
+      random,
+      jitterMul
+    );
+    return {
+      kind: 'ambient-glow',
+      canvasRect,
+      style: ambientStyle,
+      vignetteOffset: vignetteOffsetForRect(canvasRect, screen, random),
+    };
+  }
+
   const shortSide = Math.min(screen.width, screen.height);
   const style = pickFrameStyle(mode, options.previousStyleId, random);
 
@@ -453,14 +563,15 @@ export function computeArtworkLayout(
     const maxW = Math.max(1, screen.width * maxFraction);
     const maxH = Math.max(1, screen.height * maxFraction);
     const fitted = Math.min(1, fitScale(image, { width: maxW, height: maxH }));
-    const scale = fitted * (MIN_PLACEMENT_SCALE + random() * (1 - MIN_PLACEMENT_SCALE));
+    const scale = fitted * (minScale + random() * (1 - minScale));
     const artW = image.width * scale;
     const artH = image.height * scale;
-    const canvasRect = centeredRectWithSubtleOledShift(artW, artH, screen, random);
+    const canvasRect = centeredRectWithSubtleOledShift(artW, artH, screen, random, jitterMul);
     return {
       kind: mode === 'ambient-glow' ? 'ambient-glow' : 'wall-canvas',
       canvasRect,
       style,
+      vignetteOffset: vignetteOffsetForRect(canvasRect, screen, random),
     };
   }
 
@@ -475,15 +586,16 @@ export function computeArtworkLayout(
     const maxArtH = Math.max(1, maxOuterH - surround * 2);
 
     const fitted = Math.min(1, fitScale(image, { width: maxArtW, height: maxArtH }));
-    const scale = fitted * (MIN_PLACEMENT_SCALE + random() * (1 - MIN_PLACEMENT_SCALE));
+    const scale = fitted * (minScale + random() * (1 - minScale));
     const artW = image.width * scale;
     const artH = image.height * scale;
     const outerW = artW + surround * 2;
     const outerH = artH + surround * 2;
+    const outerRect = centeredRectWithSubtleOledShift(outerW, outerH, screen, random, jitterMul);
 
     return {
       kind: 'floater',
-      outerRect: centeredRectWithSubtleOledShift(outerW, outerH, screen, random),
+      outerRect,
       artworkRect: {
         left: surround,
         top: surround,
@@ -493,6 +605,7 @@ export function computeArtworkLayout(
       railWidth,
       gapWidth,
       style,
+      vignetteOffset: vignetteOffsetForRect(outerRect, screen, random),
     };
   }
 
@@ -512,15 +625,16 @@ export function computeArtworkLayout(
     const maxArtH = Math.max(1, maxOuterH - surround * 2);
 
     const fitted = Math.min(1, fitScale(image, { width: maxArtW, height: maxArtH }));
-    const scale = fitted * (MIN_PLACEMENT_SCALE + random() * (1 - MIN_PLACEMENT_SCALE));
+    const scale = fitted * (minScale + random() * (1 - minScale));
     const artW = image.width * scale;
     const artH = image.height * scale;
     const outerW = artW + surround * 2;
     const outerH = artH + surround * 2;
+    const outerRect = centeredRectWithSubtleOledShift(outerW, outerH, screen, random, jitterMul);
 
     return {
       kind: 'framed-mat',
-      outerRect: centeredRectWithSubtleOledShift(outerW, outerH, screen, random),
+      outerRect,
       artworkRect: {
         left: surround,
         top: surround,
@@ -529,6 +643,7 @@ export function computeArtworkLayout(
       },
       railWidth,
       style,
+      vignetteOffset: vignetteOffsetForRect(outerRect, screen, random),
     };
   }
 
@@ -538,15 +653,17 @@ export function computeArtworkLayout(
   const apertureWidth = Math.max(1, screen.width - matMargin * 2);
   const apertureHeight = Math.max(1, screen.height - matMargin * 2);
   const inner = placement(image, { width: apertureWidth, height: apertureHeight }, random);
+  const rect = {
+    left: matMargin + inner.left,
+    top: matMargin + inner.top,
+    width: inner.width,
+    height: inner.height,
+  };
 
   return {
     kind: 'mat',
-    placement: {
-      left: matMargin + inner.left,
-      top: matMargin + inner.top,
-      width: inner.width,
-      height: inner.height,
-    },
+    placement: rect,
     style,
+    vignetteOffset: vignetteOffsetForRect(rect, screen, random),
   };
 }

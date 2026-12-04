@@ -2,6 +2,7 @@
   "expo": {
     "name": "Art Slideshow",
     "slug": "art-slideshow",
+    "scheme": "artslideshow",
     "version": "1.0.0",
     "userInterfaceStyle": "dark",
     "plugins": [
