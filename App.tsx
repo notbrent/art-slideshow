@@ -179,9 +179,6 @@ function ArtSlideshowApp() {
 
   const [ended, setEnded] = useState(false);
   const [held, setHeld] = useState(false);
-  const [lookCloser, setLookCloser] = useState(false);
-  const lookCloserRef = useRef(false);
-  lookCloserRef.current = lookCloser;
   const [frameMode, setFrameModeState] = useState<FrameMode>(initialMode);
   const [galleryFilters, setGalleryFiltersState] = useState<GalleryFilters>(initialGalleryFilters);
   const galleryFiltersRef = useRef<GalleryFilters>(initialGalleryFilters);
@@ -567,7 +564,6 @@ function ArtSlideshowApp() {
         onEndedChange: (isEnded) => {
           setEnded(isEnded);
           if (isEnded) {
-            setLookCloser(false);
             setActiveAuthoredShowTitle(null);
             hidePlacard();
             flushExposureTelemetry('session_ended');
@@ -615,8 +611,8 @@ function ArtSlideshowApp() {
             }
           }
           lastSlideDisplayedAtRef.current = nowMs;
+          const isFirstSlide = telemetryRef.current.slidesShown === 0;
           telemetryRef.current.slidesShown += 1;
-          setLookCloser(false);
           setClockTick(nowMs);
 
           if (!markedInteractiveRef.current) {
@@ -646,6 +642,12 @@ function ArtSlideshowApp() {
             placardModeRef.current !== 'exhibitions'
           ) {
             showPlacard('caption');
+          } else if (
+            isFirstSlide &&
+            !hdrWarningVisibleRef.current &&
+            placardModeRef.current === 'hidden'
+          ) {
+            showToast('Press Select for options');
           }
         },
         setKeepAwake: (active) => {
@@ -738,13 +740,12 @@ function ArtSlideshowApp() {
     controllerRef.current?.setSuspendedForAlert(hdrWarningVisible);
   }, [hdrWarningVisible]);
 
-  // Enable tvOS Menu key interception whenever an in-tree overlay or Look Closer is active;
-  // disable on the bare gallery stage so Menu still exits cleanly to the Apple TV Home Screen.
+  // Enable tvOS Menu key interception ONLY while an in-tree overlay is open;
+  // keep disabled on the bare gallery stage so Menu exits cleanly to the Apple TV Home Screen.
   const shouldInterceptMenuKey =
     hdrWarningVisible ||
     placardMode === 'full' ||
-    placardMode === 'exhibitions' ||
-    lookCloser;
+    placardMode === 'exhibitions';
 
   useEffect(() => {
     if (shouldInterceptMenuKey) {
@@ -1011,7 +1012,7 @@ function ArtSlideshowApp() {
     hidePlacard();
   }, [hidePlacard, resetPlacardIdleTimer, showPlacard]);
 
-  // Unified Menu/Back handler (enabled via TVEventControl.enableTVMenuKey whenever an overlay or Look Closer is active).
+  // Unified Menu/Back handler (enabled via TVEventControl.enableTVMenuKey while an overlay is open).
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (hdrWarningVisibleRef.current) {
@@ -1025,15 +1026,10 @@ function ArtSlideshowApp() {
         dismissModal();
         return true;
       }
-      if (lookCloserRef.current) {
-        setLookCloser(false);
-        showToast('Returned to full frame');
-        return true;
-      }
       return false;
     });
     return () => subscription.remove();
-  }, [dismissModal, showToast]);
+  }, [dismissModal]);
 
   const recordQuickSkipIfNeeded = useCallback(() => {
     const cur = controllerRef.current?.getDisplayed();
@@ -1061,15 +1057,6 @@ function ArtSlideshowApp() {
     const remMin = Math.ceil(remSec / 60);
     showToast(nowHeld ? `❚❚ Studying (${remMin}m left of 5m OLED limit)` : '▸ Resumed');
   }, [showToast]);
-
-  const toggleLookCloser = useCallback(() => {
-    setLookCloser((prev) => {
-      const next = !prev;
-      if (next) hidePlacard();
-      showToast(next ? 'Look Closer · 4K brushwork tour' : 'Returned to full frame');
-      return next;
-    });
-  }, [hidePlacard, showToast]);
 
   const toggleFavoriteCurrent = useCallback(() => {
     const cur = controllerRef.current?.getDisplayed();
@@ -1116,16 +1103,10 @@ function ArtSlideshowApp() {
           : previousFrameMode(controller.getFrameMode());
       controller.setFrameMode(next);
       setFrameModeState(next);
-      setLookCloser(false);
       prefsRef.current = { ...prefsRef.current, frameMode: next };
       savePreferences(prefsRef.current);
       const index = FRAME_MODES.indexOf(next) + 1;
-      const displayed = controller.getDisplayed();
-      if (next === 'fill-screen' && displayed && displayed.layout.kind !== 'fill-screen') {
-        showToast(`Frame: 16:9 Fill · portrait kept uncropped (${index}/${FRAME_MODES.length})`);
-      } else {
-        showToast(`Frame: ${FRAME_MODE_LABELS[next]} (${index}/${FRAME_MODES.length})`);
-      }
+      showToast(`Frame: ${FRAME_MODE_LABELS[next]} (${index}/${FRAME_MODES.length})`);
     },
     [showToast]
   );
@@ -1137,7 +1118,7 @@ function ArtSlideshowApp() {
     setAutoCaptionState(next);
     prefsRef.current = { ...prefsRef.current, autoCaption: next };
     savePreferences(prefsRef.current);
-    showToast(next ? 'Auto Title: On' : 'Auto Title: Off (press Down anytime)');
+    showToast(next ? 'Auto Title: On' : 'Auto Title: Off (press Select anytime)');
   }, [showToast]);
 
   const togglePanelLayoutPref = useCallback(() => {
@@ -1355,8 +1336,9 @@ function ArtSlideshowApp() {
 
   const lastKeyNavRef = useRef<{ type: string; at: number }>({ type: '', at: 0 });
   const shouldHandleKey = useCallback((type: string, action: string, minGapMs = 120): boolean => {
-    const isDown = action === '0' || action === 'down' || action === 'undefined';
-    if (!isDown) return false;
+    // tvOS UITapGestureRecognizer for Siri Remote arrows & Play/Pause emits key-up ('1'),
+    // while swipe gestures omit eventKeyAction ('undefined'). Ignore key-down ('0') so presses never double-fire.
+    if (action === '0' || action === 'down') return false;
     const now = Date.now();
     if (lastKeyNavRef.current.type === type && now - lastKeyNavRef.current.at < minGapMs) {
       return false;
@@ -1372,7 +1354,7 @@ function ArtSlideshowApp() {
     if (!controller) return;
 
     if (controller.getState() === 'idle') {
-      if (action !== '1' && action !== 'up') return;
+      if (action === '0' || action === 'down') return;
       if (
         event.eventType === 'select' ||
         event.eventType === 'playPause' ||
@@ -1403,10 +1385,6 @@ function ArtSlideshowApp() {
         const moved = controller.previous();
         if (!moved) showToast('Start of session');
       }
-    } else if (event.eventType === 'down' || event.eventType === 'swipeDown') {
-      if (shouldHandleKey('down', action, 150)) {
-        showPlacard('full');
-      }
     } else if (event.eventType === 'longDown') {
       if (action === '1' || action === 'up') hideCurrentArtwork();
     } else if (event.eventType === 'up' || event.eventType === 'swipeUp') {
@@ -1419,8 +1397,6 @@ function ArtSlideshowApp() {
       if (shouldHandleKey('playPause', action, 180)) {
         toggleHoldCurrent();
       }
-    } else if (event.eventType === 'longPlayPause') {
-      if (action === '1' || action === 'up') toggleLookCloser();
     }
   });
 
@@ -1472,7 +1448,7 @@ function ArtSlideshowApp() {
           accessible={!isOverlayOpen}
           accessibilityLabel={
             activeEntry
-              ? `${activeEntry.entry.title} by ${activeEntry.entry.artist || 'unknown artist'}. Press Select or Down for options.`
+              ? `${activeEntry.entry.title} by ${activeEntry.entry.artist || 'unknown artist'}. Press Select for options.`
               : 'Art Slideshow'
           }
         >
@@ -1502,7 +1478,6 @@ function ArtSlideshowApp() {
                     shown={slot}
                     eveningScrimOpacity={timeProfile.eveningScrimOpacity}
                     oledDimmerOpacity={effectiveOledDimmer}
-                    lookCloser={lookCloser && !isIncoming}
                     reducedEffects={thermalState === 'serious' || thermalState === 'critical'}
                     onDisplay={(reqId) => controllerRef.current?.onDisplay(reqId)}
                     onError={(reqId, message) => controllerRef.current?.onError(reqId, message)}
@@ -1526,7 +1501,6 @@ function ArtSlideshowApp() {
             showCuratorNote={showCuratorNote}
             isFavorite={isCurrentFavorite}
             isHeld={held}
-            lookCloser={lookCloser}
             artistWorkCount={activeArtistCount}
             jitterX={placardJitter.x}
             jitterY={placardJitter.y}
@@ -1617,9 +1591,6 @@ function ArtSlideshowApp() {
             onToggleHold={() => {
               resetPlacardIdleTimer();
               toggleHoldCurrent();
-            }}
-            onToggleLookCloser={() => {
-              toggleLookCloser();
             }}
             onMoreByArtist={() => {
               handleMoreByArtist();

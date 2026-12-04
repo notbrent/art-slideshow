@@ -39,8 +39,6 @@ type Props = {
   eveningScrimOpacity?: number;
   /** Matte OLED brightness ceiling overlay applied across the entire stage (artwork + frame). */
   oledDimmerOpacity?: number;
-  /** Active "Look Closer" 4K brushwork detail tour (continuous silky pan at 1.95× magnification). */
-  lookCloser?: boolean;
   /** When true (e.g. tvOS `.serious` thermal state), simplifies continuous motion & blur effects. */
   reducedEffects?: boolean;
   onDisplay: (requestId: number) => void;
@@ -138,75 +136,68 @@ function FastAmbientBackdrop({
     }
   }, []);
 
-  if (entry.palette && entry.palette.length === 3) {
-    const [dom, sec, acc] = entry.palette;
-    return (
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#060607' }]}>
-        {/* Smooth dithered Gaussian radial washes (zero hard circular edges or 8-bit banding) */}
-        <RNImage
-          source={AMBIENT_RADIAL}
-          resizeMode="stretch"
-          tintColor={dom}
-          style={{
-            position: 'absolute',
-            top: '-22%',
-            left: '-14%',
-            width: '128%',
-            height: '144%',
-            opacity: 0.62,
-          }}
-        />
-        <RNImage
-          source={AMBIENT_RADIAL}
-          resizeMode="stretch"
-          tintColor={sec}
-          style={{
-            position: 'absolute',
-            top: '-28%',
-            left: '-24%',
-            width: '104%',
-            height: '116%',
-            opacity: 0.44,
-          }}
-        />
-        <RNImage
-          source={AMBIENT_RADIAL}
-          resizeMode="stretch"
-          tintColor={acc}
-          style={{
-            position: 'absolute',
-            bottom: '-30%',
-            right: '-22%',
-            width: '96%',
-            height: '108%',
-            opacity: 0.30,
-          }}
-        />
-        <View
-          style={[
-            StyleSheet.absoluteFill,
-            { backgroundColor: 'rgba(0, 0, 0, 0.28)' },
-          ]}
-        />
-      </View>
-    );
-  }
-
-  if (reducedEffects) {
-    return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#141312' }]} />;
-  }
-
+  const hasPalette = Boolean(entry.palette && entry.palette.length === 3);
+  const [dom, sec, acc] = hasPalette ? entry.palette! : ['#1a1918', '#24211e', '#2c2722'];
   const thumbSource = entry.localSource ?? getThumbnailUrl(entry);
+
   return (
-    <Image
-      source={layoutReady ? thumbSource : undefined}
-      contentFit="cover"
-      blurRadius={28}
-      cachePolicy="disk"
+    <View
       pointerEvents="none"
       onLayout={handleLayout}
-      style={[styles.fullTexture, { opacity: 0.68 }]}
-    />
+      style={[StyleSheet.absoluteFill, { backgroundColor: '#070709' }]}
+    >
+      {/* Instant smooth Gaussian palette wash (always present immediately & serves as low-heat fallback) */}
+      <RNImage
+        source={AMBIENT_RADIAL}
+        resizeMode="stretch"
+        style={{
+          position: 'absolute',
+          top: '-22%',
+          left: '-14%',
+          width: '128%',
+          height: '144%',
+          tintColor: dom,
+          opacity: 0.78,
+        }}
+      />
+      <RNImage
+        source={AMBIENT_RADIAL}
+        resizeMode="stretch"
+        style={{
+          position: 'absolute',
+          top: '-28%',
+          left: '-24%',
+          width: '104%',
+          height: '116%',
+          tintColor: sec,
+          opacity: 0.56,
+        }}
+      />
+      <RNImage
+        source={AMBIENT_RADIAL}
+        resizeMode="stretch"
+        style={{
+          position: 'absolute',
+          bottom: '-30%',
+          right: '-22%',
+          width: '96%',
+          height: '108%',
+          tintColor: acc,
+          opacity: 0.42,
+        }}
+      />
+      {/* Real spatial color glow from lightweight 160px thumbnail (tiny RAM/heat, vivid painting-matched halo) */}
+      {!reducedEffects && layoutReady && (
+        <Image
+          source={thumbSource}
+          contentFit="cover"
+          blurRadius={44}
+          cachePolicy="disk"
+          pointerEvents="none"
+          style={[styles.fullTexture, { opacity: 0.78 }]}
+        />
+      )}
+    </View>
   );
 }
 
@@ -283,10 +274,100 @@ function FillScreenCanvas({
 }
 
 /**
- * "Look Closer" 4K brushwork detail tour: glides slowly at 1.9× magnification across
+ * 16:9 Pan: displays the artwork at exact 16:9 edge-to-edge cover scale (no extra zoom) and
+ * serenely pans across the overflow axis to reveal 100% of the portions otherwise cropped by 16:9.
+ */
+function FillPanCanvas({
+  source,
+  layout,
+  reducedEffects,
+  onReady,
+  onError,
+}: {
+  source: string | number;
+  layout: Extract<ArtworkLayout, { kind: 'fill-pan' }>;
+  reducedEffects?: boolean;
+  onReady: () => void;
+  onError: (message?: string) => void;
+}) {
+  const { canvasRect, maxPanX, maxPanY } = layout;
+  const hasSignificantPan = maxPanX >= 12 || maxPanY >= 12;
+  const progress = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (reducedEffects) {
+      // Calmly anchor near upper-center (preserves faces/horizons) under thermal throttling.
+      progress.setValue(0.25);
+      return;
+    }
+    const travelPt = Math.max(maxPanX, maxPanY) * 2;
+    const legDurationMs = hasSignificantPan
+      ? Math.round(Math.max(22_000, Math.min(68_000, (travelPt / 14) * 1000)))
+      : 140_000;
+
+    const anim = Animated.loop(
+      Animated.sequence([
+        Animated.timing(progress, {
+          toValue: 1,
+          duration: legDurationMs,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(progress, {
+          toValue: 0,
+          duration: legDurationMs,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    anim.start();
+    return () => anim.stop();
+  }, [hasSignificantPan, maxPanX, maxPanY, progress, reducedEffects]);
+
+  // Start at +maxPanY (top of image, so portraits open on the face) and pan cleanly to -maxPanY (bottom).
+  const translateX = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [maxPanX, -maxPanX],
+  });
+  const translateY = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [maxPanY, -maxPanY],
+  });
+  const fallbackScale = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1.0, hasSignificantPan ? 1.0 : 1.05],
+  });
+
+  return (
+    <View style={[StyleSheet.absoluteFill, styles.blackWall]}>
+      <Animated.View
+        style={[
+          styles.positioned,
+          canvasRect,
+          {
+            transform: hasSignificantPan
+              ? [{ translateX }, { translateY }]
+              : [{ scale: fallbackScale }],
+          },
+        ]}
+      >
+        <SafeArtworkImage
+          source={source}
+          contentFit="cover"
+          onReady={onReady}
+          onError={onError}
+        />
+      </Animated.View>
+    </View>
+  );
+}
+
+/**
+ * Detail Pan: 4K brushwork detail tour gliding slowly at ~1.9× magnification across
  * 4 regions of the high-resolution museum scan. Every OLED pixel stays continuously in motion.
  */
-function LookCloserCanvas({
+function DetailPanCanvas({
   source,
   reducedEffects,
   onReady,
@@ -325,7 +406,7 @@ function LookCloserCanvas({
     );
     loop.start();
     return () => loop.stop();
-  }, [sc, tx, ty]);
+  }, [reducedEffects, sc, tx, ty]);
 
   return (
     <View style={[StyleSheet.absoluteFill, styles.blackWall]}>
@@ -512,7 +593,6 @@ type FrameLayerProps = {
   layout: ArtworkLayout;
   source: string | number;
   eveningScrimOpacity: number;
-  lookCloser?: boolean;
   reducedEffects?: boolean;
   onReady: () => void;
   onError: (message?: string) => void;
@@ -647,22 +727,10 @@ function FramedArtworkLayer({
   layout,
   source,
   eveningScrimOpacity,
-  lookCloser,
   reducedEffects,
   onReady,
   onError,
 }: FrameLayerProps) {
-  if (lookCloser) {
-    return (
-      <LookCloserCanvas
-        source={source}
-        reducedEffects={reducedEffects}
-        onReady={onReady}
-        onError={onError}
-      />
-    );
-  }
-
   const image = <SafeArtworkImage source={source} onReady={onReady} onError={onError} />;
 
   if (layout.kind === 'fill-screen') {
@@ -670,6 +738,29 @@ function FramedArtworkLayer({
       <FillScreenCanvas
         source={source}
         focalY={entry.focalY}
+        reducedEffects={reducedEffects}
+        onReady={onReady}
+        onError={onError}
+      />
+    );
+  }
+
+  if (layout.kind === 'fill-pan') {
+    return (
+      <FillPanCanvas
+        source={source}
+        layout={layout}
+        reducedEffects={reducedEffects}
+        onReady={onReady}
+        onError={onError}
+      />
+    );
+  }
+
+  if (layout.kind === 'detail-pan') {
+    return (
+      <DetailPanCanvas
+        source={source}
         reducedEffects={reducedEffects}
         onReady={onReady}
         onError={onError}
@@ -706,13 +797,15 @@ function FramedArtworkLayer({
       <View style={StyleSheet.absoluteFill}>
         <View pointerEvents="none" style={[styles.overscanBackdrop, styles.blackWall]}>
           <FastAmbientBackdrop entry={entry} reducedEffects={reducedEffects} />
-          <View
-            pointerEvents="none"
-            style={[
-              StyleSheet.absoluteFill,
-              { backgroundColor: `rgba(0, 0, 0, ${0.18 + eveningScrimOpacity * 0.45})` },
-            ]}
-          />
+          {eveningScrimOpacity > 0 && (
+            <View
+              pointerEvents="none"
+              style={[
+                StyleSheet.absoluteFill,
+                { backgroundColor: `rgba(0, 0, 0, ${eveningScrimOpacity * 0.4})` },
+              ]}
+            />
+          )}
           <Image
             source={GALLERY_VIGNETTE}
             contentFit="fill"
@@ -720,7 +813,7 @@ function FramedArtworkLayer({
             style={[
               styles.anchoredVignette,
               {
-                opacity: style.vignetteOpacity,
+                opacity: Math.min(0.46, style.vignetteOpacity),
                 transform: [{ translateX: vignetteOffset.x }, { translateY: vignetteOffset.y }],
               },
             ]}
@@ -958,7 +1051,6 @@ export function FramedArtwork({
   shown,
   eveningScrimOpacity = 0,
   oledDimmerOpacity = 0,
-  lookCloser = false,
   reducedEffects = false,
   onDisplay,
   onError,
@@ -1067,7 +1159,6 @@ export function FramedArtwork({
             layout={layer.layout}
             source={source}
             eveningScrimOpacity={eveningScrimOpacity}
-            lookCloser={lookCloser}
             reducedEffects={reducedEffects}
             onReady={() => handleLayerReady(layer.id, layer.opacity)}
             onError={(msg) => handleLayerError(layer.id, msg)}

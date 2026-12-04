@@ -11,7 +11,7 @@ import {
   type GalleryFilters,
   type SlidePace,
 } from './curation';
-import { computeArtworkLayout, type ArtworkLayout, type FrameMode } from './frame';
+import { computeArtworkLayout, DEFAULT_FRAME_MODE, type ArtworkLayout, type FrameMode } from './frame';
 
 export type Shown = {
   entry: CatalogueEntry;
@@ -217,7 +217,7 @@ export class SessionController {
       intervalMs: effectiveInterval,
     };
     this.fx = effects;
-    this.frameMode = options.initialFrameMode ?? 'ambient-glow';
+    this.frameMode = options.initialFrameMode ?? DEFAULT_FRAME_MODE;
   }
 
   getState(): SessionState {
@@ -777,9 +777,7 @@ export class SessionController {
       this.clearExposureTracking();
       this.setLoadingSlow(false);
       this.setHeld(false);
-      this.current = null;
       this.incoming = null;
-      this.fx.snapOpacities(false);
       this.fx.setKeepAwake(false);
       this.disarmNativeWatchdog(false);
       this.emitSlots();
@@ -1038,7 +1036,7 @@ export class SessionController {
         random: this.fx.random,
       }
     );
-    if (layout.kind !== 'full-bleed' && layout.kind !== 'fill-screen') {
+    if ('style' in layout) {
       this.lastFrameStyleId = layout.style.id;
     }
     return layout;

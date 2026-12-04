@@ -10,13 +10,13 @@ An Apple TV (tvOS) fine-art gallery built with Expo SDK 58 and `react-native-tvo
 |---|---|
 | ![OLED Care Tab](docs/screenshots/oled-care.jpg) | ![HDR Output Detected Alert](docs/screenshots/hdr-warning.jpg) |
 
-| 16:9 Fill *(OLED Edge-to-Edge)* | Gallery Diptych *(2-Up Portraits, OLED)* |
+| 16:9 Fill *(Default, OLED Edge-to-Edge)* | Gallery Diptych *(2-Up Portraits, OLED)* |
 |---|---|
 | ![16:9 Fill OLED Frame](docs/screenshots/fill-screen.jpg) | ![Gallery Diptych OLED Frame](docs/screenshots/gallery-diptych.jpg) |
 
-| Ambient Glow *(Default)* | Curator's Wall Sidebar *(Liquid Glass)* |
+| Ambient Glow | Curator's Wall Sidebar *(Liquid Glass)* |
 |---|---|
-| ![Ambient Glow Default Frame](docs/screenshots/ambient-glow.jpg) | ![Liquid Glass Wall Sidebar](docs/screenshots/panel-sidebar.jpg) |
+| ![Ambient Glow Frame](docs/screenshots/ambient-glow.jpg) | ![Liquid Glass Wall Sidebar](docs/screenshots/panel-sidebar.jpg) |
 
 <details>
 <summary><strong>More museum frame styles (Walnut Floater, White Oak & Linen, Brushed Brass, Salon Wall, Obsidian Mat)</strong></summary>
@@ -65,7 +65,7 @@ EXPO_PUBLIC_INTERVAL_SECONDS=15 bun run tvos
 ## Commands
 
 ```sh
-# Run all unit tests (55 tests)
+# Run all unit tests (56 tests)
 bun test
 
 # Typecheck
@@ -90,25 +90,26 @@ bunx eas-cli build --platform ios --profile production --auto-submit
 ## Additional information
 
 <details>
-<summary><strong>9 museum frame styles & native tvOS gallery interface</strong></summary>
+<summary><strong>11 museum frame styles & native tvOS gallery interface</strong></summary>
 
-### 9 Curated Frame Styles
-- **Ambient Glow** *(default)* — fast, low-heat atmospheric palette wash derived from each painting's precomputed 3-stop palette (zero duplicate 4K blur decoding) with softened edges for OLED uniformity
-- **16:9 Fill (OLED)** — gap-free edge-to-edge full-screen canvas (`40pt` combined overscan) with smart `focalY` cropping (preserving faces/horizons) and an imperceptible slow Ken Burns drift (`1.02×–1.07×`), eliminating static vertical pillarbox bars completely
-- **Gallery Diptych (OLED)** — pairs two harmonious portrait paintings side-by-side filling the 16:9 screen with zero vertical pillarbox voids (automatically falls back to softened Ambient Glow for landscape works)
+### 11 Curated Frame Styles
+- **16:9 Fill** *(default)* — gap-free edge-to-edge full-screen canvas (`40pt` combined overscan) with smart `focalY` cropping (preserving faces/horizons) and an imperceptible slow Ken Burns drift (`1.02×–1.07×`), eliminating static vertical pillarbox bars completely
+- **16:9 Pan** — exact 16:9 edge-to-edge cover scale (no extra zoom) that smoothly glides along the overflow axis to reveal 100% of the portions otherwise cropped by 16:9
+- **Detail Pan** — silky `1.9×` slow 4K brushwork detail tour gliding continuously across quadrants of the high-resolution scan (inherently OLED-safe motion)
+- **Gallery Diptych** — pairs two harmonious portrait paintings side-by-side filling the 16:9 screen with zero vertical pillarbox voids (automatically falls back to Ambient Glow for landscape works)
+- **Ambient Glow** — softly blurred low-res painting wash over a smooth Gaussian palette base, radiating each artwork's real spatial colors onto the dark OLED wall
 - **Walnut Floater** — directional American Walnut hardwood floater frame with a recessed black shadow gap on a softly spotlighted plaster wall
 - **White Oak & Linen** — oiled Scandinavian White Oak moulding framing a woven Belgian linen mat with an OLED luminance cap and 8-ply cream beveled core
 - **Brushed Brass** — slim architectural brushed satin brass rail with dark archival or capped ivory linen mat
 - **Museum Salon Wall** — heritage European museum walls (Hunter Green, Prussian Blue, Venetian Oxblood, Warm Umber) lit by a warm overhead track spotlight
 - **Obsidian Mat** — deep OLED-friendly archival charcoal/graphite mat with subtle cotton-rag tooth and recessed window
-- **Full Screen** — pure `#000` OLED black with zero frame or mat
+- **Frameless** — pure `#000` OLED black with zero frame or mat
 
-### Switchable Liquid Glass Panels, Look Closer & Curator's Note + QR
-- **Bottom Deck** *(default)* — two-tier Apple TV+ Liquid Glass layout with spring-elevated `56×56pt` SF Symbol actions (**Favorite**, **Look Closer**, **Study**, **Info & QR**, **Hide**, **Layout**) above a floating 3-segment settings dock (**Frame**, **Gallery**, **Auto Title**)
+### Switchable Liquid Glass Panels & Curator's Note + QR
+- **Bottom Deck** *(default)* — two-tier Apple TV+ Liquid Glass layout with spring-elevated `56×56pt` SF Symbol actions (**Favorite**, **Study**, **Info & QR**, **Hide**, **Layout**) above a floating 3-segment settings dock (**Frame**, **Gallery**, **Auto Title**)
 - **Wall Sidebar** — compact floating left-edge Liquid Glass gallery placard respecting tvOS safe zones
-- **Look Closer** — silky `1.9×` slow 4K brushwork detail tour gliding continuously across quadrants of the high-resolution scan (inherently OLED-safe motion)
 - **Curator's Note & Send to Phone QR** — lazily fetches official museum wall descriptions and renders a scannable QR code opening the artwork's museum page on iPhone, plus a one-click **More by [Artist]** pill
-- **Auto Title (`On` / `Off`)** — moves inside the OLED pixel-shift orbit with vertical jitter, dims text luminance, and gates to room transitions at fast `1m`/`2m` paces
+- **Auto Title (`On` / `Off`)** — moves inside the OLED pixel-shift orbit with vertical jitter, indicates `Select for options`, dims text luminance, and gates to room transitions at fast `1m`/`2m` paces
 
 ### Tabbed Native tvOS Gallery Sheet (`Exhibitions` · `Filters` · `OLED Care`)
 - **Exhibitions Tab**:
@@ -130,11 +131,10 @@ Deep links are supported via the `artslideshow://` scheme (`artslideshow://eveni
 | Remote input | Action |
 |---|---|
 | `Right` / `Left` (or swipe) | Next / previous artwork in session history (prefetches 3 slides ahead; supports rapid browsing) |
-| `Down` / `Select` | Open the native Liquid Glass museum panel (**Bottom Deck** or **Wall Sidebar**) |
-| `Back` *(while panel or Gallery sheet is open)* | Step back from Gallery sheet to panel, exit Look Closer, or dismiss cleanly |
-| `Up` / Long-press `Up` | Crossfade forward / backward through the 9 museum frame styles |
+| `Select` *(center click)* | Open the native Liquid Glass museum panel (**Bottom Deck** or **Wall Sidebar**) |
+| `Back` *(while panel or Gallery sheet is open)* | Hide Curator's Note, step back from Gallery sheet to panel, or dismiss cleanly |
+| `Up` / Long-press `Up` | Crossfade forward / backward through the 11 framing modes |
 | `Play/Pause` | Study current work (pauses rotation strictly up to the remaining 5-minute OLED ceiling) |
-| Long-press `Play/Pause` | Toggle **Look Closer** 4K brushwork detail tour |
 | Long-press `Select` | Favorite / unfavorite current work |
 | Long-press `Down` | Permanently hide current work and advance |
 

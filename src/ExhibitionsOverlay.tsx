@@ -933,6 +933,8 @@ const styles = StyleSheet.create({
   },
   tabBody: {
     gap: 20,
+    minHeight: 314,
+    justifyContent: 'flex-start',
   },
   rowGuide: {
     width: '100%',

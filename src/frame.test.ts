@@ -50,11 +50,17 @@ test('computeArtworkLayout selects distinct layout kinds for every frame family'
   expect(
     computeArtworkLayout({ width: 1920, height: 1080 }, screen, { mode: 'fill-screen', random: () => 0.5 }).kind
   ).toBe('fill-screen');
+  expect(
+    computeArtworkLayout({ width: 1400, height: 2000 }, screen, { mode: 'fill-pan', random: () => 0.5 }).kind
+  ).toBe('fill-pan');
+  expect(
+    computeArtworkLayout({ width: 1920, height: 1080 }, screen, { mode: 'detail-pan', random: () => 0.5 }).kind
+  ).toBe('detail-pan');
 });
 
-test('ambient-glow is default and obsidian-mat keeps artwork tightly centered', () => {
+test('fill-screen is default and obsidian-mat keeps artwork tightly centered', () => {
   const def = computeArtworkLayout({ width: 1100, height: 1700 }, screen, { random: () => 0.5 });
-  expect(def.kind).toBe('ambient-glow');
+  expect(def.kind).toBe('fill-screen');
 
   const a = computeArtworkLayout({ width: 1100, height: 1700 }, screen, {
     mode: 'obsidian-mat',
@@ -72,6 +78,32 @@ test('ambient-glow is default and obsidian-mat keeps artwork tightly centered', 
   // Anti-stacking OLED horizontal variation stays within ±2.5% (±48pt) of visual center on 1920px TV
   const centerA = a.placement.left + a.placement.width / 2;
   expect(Math.abs(centerA - screen.width / 2)).toBeLessThanOrEqual(52);
+});
+
+test('fill-pan computes exact 16:9 cover overflow along cropped axis with safe overscan margins', () => {
+  const portrait = computeArtworkLayout({ width: 1200, height: 1600 }, screen, { mode: 'fill-pan' });
+  expect(portrait.kind).toBe('fill-pan');
+  if (portrait.kind === 'fill-pan') {
+    expect(portrait.maxPanX).toBe(0);
+    expect(portrait.maxPanY).toBeGreaterThan(500);
+    // At top extreme (+maxPanY), top edge stays >= 40pt above screen top for orbit safety
+    expect(portrait.canvasRect.top + portrait.maxPanY).toBeLessThanOrEqual(-39);
+    // At bottom extreme (-maxPanY), bottom edge stays >= 40pt below screen bottom
+    expect(portrait.canvasRect.top - portrait.maxPanY + portrait.canvasRect.height).toBeGreaterThanOrEqual(
+      screen.height + 39
+    );
+  }
+
+  const panorama = computeArtworkLayout({ width: 3000, height: 1000 }, screen, { mode: 'fill-pan' });
+  expect(panorama.kind).toBe('fill-pan');
+  if (panorama.kind === 'fill-pan') {
+    expect(panorama.maxPanY).toBe(0);
+    expect(panorama.maxPanX).toBeGreaterThan(500);
+    expect(panorama.canvasRect.left + panorama.maxPanX).toBeLessThanOrEqual(-39);
+    expect(panorama.canvasRect.left - panorama.maxPanX + panorama.canvasRect.width).toBeGreaterThanOrEqual(
+      screen.width + 39
+    );
+  }
 });
 
 test('all curated museum frame modes select their dedicated textures, materials, and bounds', () => {

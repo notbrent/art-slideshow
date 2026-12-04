@@ -408,7 +408,7 @@ test('setFrameMode re-computes active layout immediately, setCollectionFilter fi
   ]);
   h.controller.start();
   h.controller.onDisplay(h.slots.current!.requestId);
-  expect(h.slots.current?.layout.kind).toBe('ambient-glow');
+  expect(h.slots.current?.layout.kind).toBe('fill-screen');
 
   h.controller.setFrameMode('walnut-floater');
   expect(h.slots.current?.layout.kind).toBe('floater');

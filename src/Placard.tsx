@@ -146,7 +146,6 @@ type PlacardProps = {
   showCuratorNote: boolean;
   isFavorite: boolean;
   isHeld: boolean;
-  lookCloser: boolean;
   artistWorkCount: number;
   jitterX: number;
   jitterY: number;
@@ -186,7 +185,6 @@ type PlacardProps = {
   onTogglePanelLayout: () => void;
   onToggleFavorite: () => void;
   onToggleHold: () => void;
-  onToggleLookCloser: () => void;
   onMoreByArtist: () => void;
   onHideArtwork: () => void;
   onInteraction: () => void;
@@ -482,7 +480,6 @@ export function MuseumPlacard({
   showCuratorNote,
   isFavorite,
   isHeld,
-  lookCloser,
   artistWorkCount,
   jitterX,
   jitterY,
@@ -522,7 +519,6 @@ export function MuseumPlacard({
   onTogglePanelLayout,
   onToggleFavorite,
   onToggleHold,
-  onToggleLookCloser,
   onMoreByArtist,
   onHideArtwork,
   onInteraction,
@@ -643,10 +639,9 @@ export function MuseumPlacard({
           <View style={styles.captionRightCol}>
             {isFavorite && <TvIcon name="heart.fill" size={16} color="#d9bc88" />}
             {isHeld && <TvIcon name="pause.fill" size={15} color="#d9bc88" />}
-            {lookCloser && <TvIcon name="magnifyingglass" size={15} color="#d9bc88" />}
             <View style={styles.captionHintRow}>
-              <TvIcon name="chevron.down" size={13} color="rgba(220, 214, 204, 0.56)" />
-              <Text style={styles.captionHint}>for options</Text>
+              <TvIcon name="circle.circle" size={14} color="rgba(220, 214, 204, 0.64)" />
+              <Text style={styles.captionHint}>Select for options</Text>
             </View>
           </View>
         </GlassSurface>
@@ -766,7 +761,6 @@ export function MuseumPlacard({
                       </Text>
                       {isFavorite && <Text style={styles.badge}>SAVED</Text>}
                       {isHeld && <Text style={styles.badge}>STUDY</Text>}
-                      {lookCloser && <Text style={styles.badge}>DETAIL</Text>}
                     </View>
                     <Text style={styles.deckTitle} numberOfLines={1}>
                       {entry.title || 'Untitled'}
@@ -789,19 +783,6 @@ export function MuseumPlacard({
                       onPress={onToggleFavorite}
                       onFocus={() =>
                         handleFocus(isFavorite ? 'Remove from Favorites' : 'Save to Favorites')
-                      }
-                    />
-                    <CircleActionButton
-                      icon="magnifyingglass"
-                      active={lookCloser}
-                      focusable={isFull}
-                      onPress={onToggleLookCloser}
-                      onFocus={() =>
-                        handleFocus(
-                          lookCloser
-                            ? 'Exit Look Closer 4K brushwork tour'
-                            : 'Look Closer — slow 4K brushwork detail tour (OLED-safe motion)'
-                        )
                       }
                     />
                     <CircleActionButton
@@ -864,7 +845,7 @@ export function MuseumPlacard({
                     preferredFocus={isFull}
                     onPress={onCycleFrame}
                     onFocus={() =>
-                      handleFocus('Cycle through 9 museum frames (incl. 16:9 Fill & Gallery Diptych OLED)')
+                      handleFocus('Cycle through 11 frames (16:9 Fill, 16:9 Pan, Detail Pan & more)')
                     }
                   />
                   <DeckSegment
@@ -982,7 +963,7 @@ export function MuseumPlacard({
                     focusable={isFull}
                     preferredFocus={isFull}
                     onPress={onCycleFrame}
-                    onFocus={() => handleFocus('Cycle through 9 museum frames')}
+                    onFocus={() => handleFocus('Cycle through 11 framing modes')}
                   />
                   <SidebarRow
                     icon="square.stack"
@@ -991,14 +972,6 @@ export function MuseumPlacard({
                     focusable={isFull}
                     onPress={onOpenExhibitions}
                     onFocus={() => handleFocus('Open Exhibitions, Filters & OLED Care')}
-                  />
-                  <SidebarRow
-                    icon="magnifyingglass"
-                    label="Look Closer"
-                    value={lookCloser ? 'On' : 'Off'}
-                    focusable={isFull}
-                    onPress={onToggleLookCloser}
-                    onFocus={() => handleFocus('Toggle 4K brushwork detail tour')}
                   />
                   <SidebarRow
                     icon="info.circle"

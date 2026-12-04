@@ -1,10 +1,13 @@
 import { fitScale, type Size } from './catalogue';
+import { FILL_OVERSCAN_PT } from './pixelShift';
 import { MAX_CENTER_JITTER, MIN_PLACEMENT_SCALE, placement, type Placement } from './session';
 
 export type FrameMode =
-  | 'ambient-glow'
   | 'fill-screen'
+  | 'fill-pan'
+  | 'detail-pan'
   | 'diptych'
+  | 'ambient-glow'
   | 'walnut-floater'
   | 'oak-linen'
   | 'brushed-brass'
@@ -12,10 +15,14 @@ export type FrameMode =
   | 'obsidian-mat'
   | 'full-bleed';
 
+export const DEFAULT_FRAME_MODE: FrameMode = 'fill-screen';
+
 export const FRAME_MODES: readonly FrameMode[] = [
-  'ambient-glow',
   'fill-screen',
+  'fill-pan',
+  'detail-pan',
   'diptych',
+  'ambient-glow',
   'walnut-floater',
   'oak-linen',
   'brushed-brass',
@@ -25,15 +32,17 @@ export const FRAME_MODES: readonly FrameMode[] = [
 ];
 
 export const FRAME_MODE_LABELS: Record<FrameMode, string> = {
+  'fill-screen': '16:9 Fill',
+  'fill-pan': '16:9 Pan',
+  'detail-pan': 'Detail Pan',
+  diptych: 'Gallery Diptych',
   'ambient-glow': 'Ambient Glow',
-  'fill-screen': '16:9 Fill (OLED)',
-  diptych: 'Gallery Diptych (OLED)',
   'walnut-floater': 'Walnut Floater',
   'oak-linen': 'White Oak & Linen',
   'brushed-brass': 'Brushed Brass',
   'salon-wall': 'Museum Salon Wall',
   'obsidian-mat': 'Obsidian Mat',
-  'full-bleed': 'Full Screen',
+  'full-bleed': 'Frameless',
 };
 
 /** Maps legacy saved frame mode IDs cleanly onto the current curated frame collection. */
@@ -334,7 +343,10 @@ export const AMBIENT_GLOW_STYLES: readonly MatStyle[] = [
   },
 ];
 
-const MODE_STYLE_POOLS: Record<Exclude<FrameMode, 'full-bleed' | 'fill-screen' | 'diptych'>, readonly MatStyle[]> = {
+const MODE_STYLE_POOLS: Record<
+  Exclude<FrameMode, 'full-bleed' | 'fill-screen' | 'fill-pan' | 'detail-pan' | 'diptych'>,
+  readonly MatStyle[]
+> = {
   'ambient-glow': AMBIENT_GLOW_STYLES,
   'walnut-floater': WALNUT_FLOATER_STYLES,
   'oak-linen': OAK_LINEN_STYLES,
@@ -353,6 +365,15 @@ export type VignetteOffset = { x: number; y: number };
 export type ArtworkLayout =
   | { kind: 'full-bleed'; placement: Placement }
   | { kind: 'fill-screen' }
+  | {
+      kind: 'fill-pan';
+      /** Exact cover-scaled container centered on screen (includes pixel-shift overscan). */
+      canvasRect: Placement;
+      /** Maximum safe translation along X/Y without ever revealing black edges during orbit. */
+      maxPanX: number;
+      maxPanY: number;
+    }
+  | { kind: 'detail-pan' }
   | {
       kind: 'diptych';
       leftRect: Placement;
@@ -411,7 +432,7 @@ export function pickFrameStyle(
   random: () => number = Math.random
 ): MatStyle {
   const source =
-    mode === 'full-bleed' || mode === 'fill-screen'
+    mode === 'full-bleed' || mode === 'fill-screen' || mode === 'fill-pan' || mode === 'detail-pan'
       ? OBSIDIAN_MAT_STYLES
       : mode === 'diptych'
         ? SALON_WALL_STYLES
@@ -473,7 +494,7 @@ export function computeArtworkLayout(
     random?: () => number;
   } = {}
 ): ArtworkLayout {
-  const mode = options.mode ?? 'ambient-glow';
+  const mode = options.mode ?? DEFAULT_FRAME_MODE;
   const random = options.random ?? Math.random;
   const isPainting = options.isPainting ?? false;
   const orientationLocked = options.orientationLocked ?? false;
@@ -490,6 +511,33 @@ export function computeArtworkLayout(
   if (mode === 'fill-screen') {
     return {
       kind: 'fill-screen',
+    };
+  }
+
+  if (mode === 'fill-pan') {
+    const viewW = screen.width + FILL_OVERSCAN_PT * 2;
+    const viewH = screen.height + FILL_OVERSCAN_PT * 2;
+    const coverScale = Math.max(viewW / image.width, viewH / image.height);
+    const renderedW = Math.ceil(image.width * coverScale);
+    const renderedH = Math.ceil(image.height * coverScale);
+    const maxPanX = Math.max(0, (renderedW - viewW) / 2);
+    const maxPanY = Math.max(0, (renderedH - viewH) / 2);
+    return {
+      kind: 'fill-pan',
+      canvasRect: {
+        left: (screen.width - renderedW) / 2,
+        top: (screen.height - renderedH) / 2,
+        width: renderedW,
+        height: renderedH,
+      },
+      maxPanX,
+      maxPanY,
+    };
+  }
+
+  if (mode === 'detail-pan') {
+    return {
+      kind: 'detail-pan',
     };
   }
 

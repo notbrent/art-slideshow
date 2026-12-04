@@ -1,6 +1,6 @@
 import type { TvDisplayState } from '../modules/tv-display-mode';
 import type { CatalogueEntry } from './catalogue';
-import type { FrameMode } from './frame';
+import { DEFAULT_FRAME_MODE, type FrameMode } from './frame';
 
 export type GalleryHoursMode = 'off' | 'evening' | 'daytime' | 'smart-night';
 
@@ -65,7 +65,7 @@ export function getTimeOfDayProfile(hour: number, minute = 0): TimeOfDayProfile 
   const isEvening = clock >= 20 || clock < 7;
   return {
     isEvening,
-    defaultFrameMode: 'ambient-glow',
+    defaultFrameMode: DEFAULT_FRAME_MODE,
     eveningScrimOpacity: Number(lerp(0, 0.14, nightFactor).toFixed(3)),
     oledDimmerOpacity: Number(lerp(0.14, 0.26, nightFactor).toFixed(3)),
   };
