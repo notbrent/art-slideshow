@@ -30,57 +30,6 @@ export const FRAME_MODE_LABELS: Record<FrameMode, string> = {
   'full-bleed': 'Full Screen',
 };
 
-export type ResizeMode = 'contain' | 'smart-cover' | 'cover' | 'stretch';
-
-export const RESIZE_MODES: readonly ResizeMode[] = ['contain', 'smart-cover', 'cover', 'stretch'];
-
-export const DEFAULT_RESIZE_MODE: ResizeMode = 'contain';
-
-export const RESIZE_MODE_LABELS: Record<ResizeMode, string> = {
-  contain: 'Fit',
-  'smart-cover': 'Smart Fill',
-  cover: 'Cover',
-  stretch: 'Stretch',
-};
-
-export function nextResizeMode(current: ResizeMode): ResizeMode {
-  const idx = RESIZE_MODES.indexOf(current);
-  return RESIZE_MODES[(idx + 1) % RESIZE_MODES.length];
-}
-
-export type ImageContentFit = 'contain' | 'cover' | 'fill';
-export type ImageFocalPoint = 'center' | 'upper';
-
-/** Minimum aspect ratio (width/height) for Smart Fill to crop edge-to-edge instead of fitting whole. */
-export const SMART_COVER_MIN_ASPECT = 1.15;
-
-export function resolveResizeBehavior(
-  image: Size,
-  resizeMode: ResizeMode
-): { contentFit: ImageContentFit; focalPoint: ImageFocalPoint; fillsAperture: boolean } {
-  const aspect = image.height > 0 ? image.width / image.height : 1;
-  const isPortrait = aspect < 0.95;
-
-  if (resizeMode === 'contain') {
-    return { contentFit: 'contain', focalPoint: 'center', fillsAperture: false };
-  }
-  if (resizeMode === 'stretch') {
-    return { contentFit: 'fill', focalPoint: 'center', fillsAperture: true };
-  }
-  if (resizeMode === 'smart-cover') {
-    if (aspect >= SMART_COVER_MIN_ASPECT) {
-      return { contentFit: 'cover', focalPoint: 'center', fillsAperture: true };
-    }
-    return { contentFit: 'contain', focalPoint: 'center', fillsAperture: false };
-  }
-  // 'cover': fill edge-to-edge; bias portrait crops toward the upper third so faces stay framed.
-  return {
-    contentFit: 'cover',
-    focalPoint: isPortrait ? 'upper' : 'center',
-    fillsAperture: true,
-  };
-}
-
 /** Maps legacy saved frame mode IDs cleanly onto the current curated frame collection. */
 export const LEGACY_FRAME_MODE_MAP: Record<string, FrameMode> = {
   'dark-gallery': 'obsidian-mat',
@@ -387,43 +336,38 @@ const MODE_STYLE_POOLS: Record<Exclude<FrameMode, 'full-bleed'>, readonly MatSty
  */
 export const FULL_SCREEN_FILL_THRESHOLD = 0.94;
 
-export type LayoutImageFit = {
-  contentFit: ImageContentFit;
-  focalPoint: ImageFocalPoint;
-};
-
 export type ArtworkLayout =
-  | ({ kind: 'full-bleed'; placement: Placement } & LayoutImageFit)
-  | ({
+  | { kind: 'full-bleed'; placement: Placement }
+  | {
       kind: 'mat';
       placement: Placement;
       style: MatStyle;
-    } & LayoutImageFit)
-  | ({
+    }
+  | {
       kind: 'floater';
       outerRect: Placement;
       artworkRect: Placement;
       railWidth: number;
       gapWidth: number;
       style: MatStyle;
-    } & LayoutImageFit)
-  | ({
+    }
+  | {
       kind: 'framed-mat';
       outerRect: Placement;
       artworkRect: Placement;
       railWidth: number;
       style: MatStyle;
-    } & LayoutImageFit)
-  | ({
+    }
+  | {
       kind: 'wall-canvas';
       canvasRect: Placement;
       style: MatStyle;
-    } & LayoutImageFit)
-  | ({
+    }
+  | {
       kind: 'ambient-glow';
       canvasRect: Placement;
       style: MatStyle;
-    } & LayoutImageFit);
+    };
 
 /** Returns true when fitting `image` into `screen` leaves less than ~6% empty margin. */
 export function isFullScreenArtwork(image: Size, screen: Size): boolean {
@@ -475,31 +419,19 @@ export function computeArtworkLayout(
   screen: Size,
   options: {
     mode?: FrameMode;
-    resizeMode?: ResizeMode;
     previousStyleId?: string;
     isPainting?: boolean;
     random?: () => number;
   } = {}
 ): ArtworkLayout {
   const mode = options.mode ?? 'ambient-glow';
-  const resizeMode = options.resizeMode ?? DEFAULT_RESIZE_MODE;
   const random = options.random ?? Math.random;
   const isPainting = options.isPainting ?? false;
-  const { contentFit, focalPoint, fillsAperture } = resolveResizeBehavior(image, resizeMode);
-  const fitInfo: LayoutImageFit = { contentFit, focalPoint };
 
   if (mode === 'full-bleed') {
-    if (fillsAperture) {
-      return {
-        kind: 'full-bleed',
-        placement: { left: 0, top: 0, width: screen.width, height: screen.height },
-        ...fitInfo,
-      };
-    }
     return {
       kind: 'full-bleed',
       placement: placement(image, screen, random),
-      ...fitInfo,
     };
   }
 
@@ -510,24 +442,15 @@ export function computeArtworkLayout(
     const maxFraction = mode === 'salon-wall' ? 0.80 : 0.84;
     const maxW = Math.max(1, screen.width * maxFraction);
     const maxH = Math.max(1, screen.height * maxFraction);
-    let artW: number;
-    let artH: number;
-    if (fillsAperture) {
-      const scale = MIN_PLACEMENT_SCALE + random() * (1 - MIN_PLACEMENT_SCALE);
-      artW = maxW * scale;
-      artH = maxH * scale;
-    } else {
-      const fitted = Math.min(1, fitScale(image, { width: maxW, height: maxH }));
-      const scale = fitted * (MIN_PLACEMENT_SCALE + random() * (1 - MIN_PLACEMENT_SCALE));
-      artW = image.width * scale;
-      artH = image.height * scale;
-    }
+    const fitted = Math.min(1, fitScale(image, { width: maxW, height: maxH }));
+    const scale = fitted * (MIN_PLACEMENT_SCALE + random() * (1 - MIN_PLACEMENT_SCALE));
+    const artW = image.width * scale;
+    const artH = image.height * scale;
     const canvasRect = centeredRectWithSubtleOledShift(artW, artH, screen, random);
     return {
       kind: mode === 'ambient-glow' ? 'ambient-glow' : 'wall-canvas',
       canvasRect,
       style,
-      ...fitInfo,
     };
   }
 
@@ -541,18 +464,10 @@ export function computeArtworkLayout(
     const maxArtW = Math.max(1, maxOuterW - surround * 2);
     const maxArtH = Math.max(1, maxOuterH - surround * 2);
 
-    let artW: number;
-    let artH: number;
-    if (fillsAperture) {
-      const scale = MIN_PLACEMENT_SCALE + random() * (1 - MIN_PLACEMENT_SCALE);
-      artW = maxArtW * scale;
-      artH = maxArtH * scale;
-    } else {
-      const fitted = Math.min(1, fitScale(image, { width: maxArtW, height: maxArtH }));
-      const scale = fitted * (MIN_PLACEMENT_SCALE + random() * (1 - MIN_PLACEMENT_SCALE));
-      artW = image.width * scale;
-      artH = image.height * scale;
-    }
+    const fitted = Math.min(1, fitScale(image, { width: maxArtW, height: maxArtH }));
+    const scale = fitted * (MIN_PLACEMENT_SCALE + random() * (1 - MIN_PLACEMENT_SCALE));
+    const artW = image.width * scale;
+    const artH = image.height * scale;
     const outerW = artW + surround * 2;
     const outerH = artH + surround * 2;
 
@@ -568,7 +483,6 @@ export function computeArtworkLayout(
       railWidth,
       gapWidth,
       style,
-      ...fitInfo,
     };
   }
 
@@ -587,18 +501,10 @@ export function computeArtworkLayout(
     const maxArtW = Math.max(1, maxOuterW - surround * 2);
     const maxArtH = Math.max(1, maxOuterH - surround * 2);
 
-    let artW: number;
-    let artH: number;
-    if (fillsAperture) {
-      const scale = MIN_PLACEMENT_SCALE + random() * (1 - MIN_PLACEMENT_SCALE);
-      artW = maxArtW * scale;
-      artH = maxArtH * scale;
-    } else {
-      const fitted = Math.min(1, fitScale(image, { width: maxArtW, height: maxArtH }));
-      const scale = fitted * (MIN_PLACEMENT_SCALE + random() * (1 - MIN_PLACEMENT_SCALE));
-      artW = image.width * scale;
-      artH = image.height * scale;
-    }
+    const fitted = Math.min(1, fitScale(image, { width: maxArtW, height: maxArtH }));
+    const scale = fitted * (MIN_PLACEMENT_SCALE + random() * (1 - MIN_PLACEMENT_SCALE));
+    const artW = image.width * scale;
+    const artH = image.height * scale;
     const outerW = artW + surround * 2;
     const outerH = artH + surround * 2;
 
@@ -613,28 +519,14 @@ export function computeArtworkLayout(
       },
       railWidth,
       style,
-      ...fitInfo,
     };
   }
 
-  // Full-screen archival mat modes ('obsidian-mat', 'linen-mat')
+  // Full-screen archival mat ('obsidian-mat')
   const baseMarginRatio = isPainting ? 0.072 : 0.086;
   const matMargin = Math.max(38, Math.round(shortSide * (baseMarginRatio + random() * 0.008)));
   const apertureWidth = Math.max(1, screen.width - matMargin * 2);
   const apertureHeight = Math.max(1, screen.height - matMargin * 2);
-  if (fillsAperture) {
-    return {
-      kind: 'mat',
-      placement: {
-        left: matMargin,
-        top: matMargin,
-        width: apertureWidth,
-        height: apertureHeight,
-      },
-      style,
-      ...fitInfo,
-    };
-  }
   const inner = placement(image, { width: apertureWidth, height: apertureHeight }, random);
 
   return {
@@ -646,6 +538,5 @@ export function computeArtworkLayout(
       height: inner.height,
     },
     style,
-    ...fitInfo,
   };
 }

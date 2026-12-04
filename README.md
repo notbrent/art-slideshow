@@ -2,9 +2,9 @@
 
 An Apple TV (tvOS) app built with Expo SDK 58 and `react-native-tvos` that turns an OLED TV into a calm, gallery-style art display—the slideshow side of Samsung's *The Frame*, powered by public-domain museum art, native tvOS Liquid Glass controls, and OLED burn-in care.
 
-| Ambient Glow (Default) + Liquid Glass Placard | Full Screen (Cover) |
+| Ambient Glow + Bottom Deck (Liquid Glass) | Curator's Wall Sidebar (Liquid Glass) |
 |---|---|
-| ![Ambient Glow with Liquid Glass Placard](docs/screenshots/liquid-glass-placard.jpg) | ![Full Screen Cover Mode](docs/screenshots/full-screen-cover.jpg) |
+| ![Ambient Glow with Liquid Glass Bottom Deck](docs/screenshots/panel-deck.jpg) | ![Liquid Glass Wall Sidebar](docs/screenshots/panel-sidebar.jpg) |
 
 | Walnut Floater | White Oak & Belgian Linen |
 |---|---|
@@ -44,7 +44,7 @@ EXPO_PUBLIC_INTERVAL_SECONDS=15 bun run tvos
 ## Commands
 
 ```sh
-# Run all unit tests (37 tests)
+# Run all unit tests (36 tests)
 bun test
 
 # Typecheck
@@ -72,13 +72,12 @@ bunx eas-cli build --platform ios --profile production --auto-submit
 - **Brushed Brass** — slim architectural brushed satin brass rail with dark archival or ivory linen mat
 - **Museum Salon Wall** — heritage European museum walls (Hunter Green, Prussian Blue, Venetian Oxblood, Warm Umber) lit by a warm overhead track spotlight
 - **Obsidian Mat** — deep OLED-friendly archival charcoal/graphite mat with subtle cotton-rag tooth and recessed window
-- **Full Screen** — pure edge-to-edge full screen with zero frame or mat
+- **Full Screen** — pure `#000` OLED black with zero frame or mat
 
-### 4 Resize Modes
-- **Fit** *(default)* — shows the entire artwork uncropped (`contain`)
-- **Smart Fill** — fills the screen/window edge-to-edge (`cover`) for landscape paintings while keeping tall portraits uncropped
-- **Cover** — edge-to-edge `cover` crop for every painting (with upper-third focal framing on portraits so faces stay centered)
-- **Stretch** — exact edge-to-edge `fill` with zero crop and zero bars
+### Switchable Liquid Glass Panels & Auto Title
+- **Bottom Deck** *(default)* — two-tier Apple TV+ Liquid Glass layout with inline circular SF Symbol actions and a floating settings capsule
+- **Wall Sidebar** — left-edge vertical Liquid Glass gallery placard leaving the artwork unobstructed
+- **Auto Title (`On` / `Off`)** — toggle whether a brief title caption automatically fades in on slide changes (press **Down** or **Select** anytime to inspect a piece)
 
 ### 5 Collection Filters
 - **Color Paintings** *(default)* — 2,769 colorful paintings (filters out monochrome prints, etchings, drawings, and ink scrolls)
@@ -99,8 +98,8 @@ While a session runs, the app sets `UIApplication.isIdleTimerDisabled` (through 
 | Remote input | Action |
 |---|---|
 | `Right` / `Left` (or swipe) | Next / previous artwork in session history (supports rapid browsing) |
-| `Down` / `Select` | Open the fixed-width Liquid Glass museum placard with **Frame**, **Resize**, **Collection**, **Favorite**, **Hold**, and **Hide** controls (auto-hides after 15s) |
-| `Back` / `Up` / `Down` *(while placard is open)* | Dismiss the museum placard |
+| `Down` / `Select` | Open the native Liquid Glass museum panel (**Bottom Deck** or **Wall Sidebar**) with **Frame**, **Collection**, **Auto Title**, **Favorite**, **Hold**, and **Hide** controls |
+| `Back` *(while panel is open)* | Dismiss the panel cleanly |
 | `Up` / Long-press `Up` | Cycle forward / backward through the 7 museum frame styles |
 | `Play/Pause` | Hold current work (auto-resumes after 30 minutes for OLED safety) |
 | Long-press `Select` | Favorite / unfavorite current work |

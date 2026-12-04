@@ -23,16 +23,11 @@ import {
   type CollectionFilter,
 } from './src/curation';
 import {
-  DEFAULT_RESIZE_MODE,
   FRAME_MODES,
   FRAME_MODE_LABELS,
   nextFrameMode,
-  nextResizeMode,
   previousFrameMode,
-  RESIZE_MODES,
-  RESIZE_MODE_LABELS,
   type FrameMode,
-  type ResizeMode,
 } from './src/frame';
 import { FramedArtwork } from './src/FramedArtwork';
 import { MuseumPlacard, StatusPill, type PlacardMode } from './src/Placard';
@@ -41,10 +36,13 @@ import { SessionController, type DisplaySlots } from './src/sessionController';
 import { STARTER_ENTRIES } from './src/starter';
 import {
   loadPreferences,
+  PANEL_LAYOUT_LABELS,
   recordSeenId,
   savePreferences,
   toggleIdInList,
+  togglePanelLayout,
   type GalleryPreferences,
+  type PanelLayout,
 } from './src/storage';
 
 const catalogue = filterCatalogue(catalogueJson as CatalogueEntry[]);
@@ -101,9 +99,10 @@ export default function App() {
 
   const timeProfile = getTimeOfDayProfile(new Date().getHours());
   const initialMode: FrameMode = prefsRef.current.frameMode ?? timeProfile.defaultFrameMode;
-  const initialResizeMode: ResizeMode = prefsRef.current.resizeMode ?? DEFAULT_RESIZE_MODE;
   const initialCollectionFilter: CollectionFilter =
     prefsRef.current.collectionFilter ?? DEFAULT_COLLECTION_FILTER;
+  const initialPanelLayout: PanelLayout = prefsRef.current.panelLayout;
+  const initialAutoCaption: boolean = prefsRef.current.autoCaption;
 
   const [slots, setSlots] = useState<DisplaySlots>({ current: null, incoming: null });
   const slotsRef = useRef<DisplaySlots>(slots);
@@ -112,8 +111,11 @@ export default function App() {
   const [ended, setEnded] = useState(false);
   const [held, setHeld] = useState(false);
   const [frameMode, setFrameModeState] = useState<FrameMode>(initialMode);
-  const [resizeMode, setResizeModeState] = useState<ResizeMode>(initialResizeMode);
   const [collectionFilter, setCollectionFilterState] = useState<CollectionFilter>(initialCollectionFilter);
+  const [panelLayout, setPanelLayoutState] = useState<PanelLayout>(initialPanelLayout);
+  const [autoCaption, setAutoCaptionState] = useState<boolean>(initialAutoCaption);
+  const autoCaptionRef = useRef<boolean>(initialAutoCaption);
+  autoCaptionRef.current = autoCaption;
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() => prefsRef.current!.favoriteIds);
   const [placardMode, setPlacardMode] = useState<PlacardMode>('hidden');
   const placardModeRef = useRef<PlacardMode>('hidden');
@@ -205,8 +207,13 @@ export default function App() {
             };
             savePreferences(prefsRef.current);
           }
-          // Show a brief museum caption when each piece appears (or keep full placard refreshed if open).
-          showPlacard(placardModeRef.current === 'full' ? 'full' : 'caption');
+          // Show a brief museum caption when each piece appears (if Auto Title is enabled),
+          // or keep the full placard refreshed if already open.
+          if (placardModeRef.current === 'full') {
+            showPlacard('full');
+          } else if (autoCaptionRef.current) {
+            showPlacard('caption');
+          }
         },
         setKeepAwake: (active) => {
           if (active) {
@@ -283,7 +290,6 @@ export default function App() {
         hiddenIds: new Set(prefs.hiddenIds),
         seenIds: new Set(prefs.seenIds),
         initialFrameMode: initialMode,
-        initialResizeMode,
         initialCollectionFilter,
       }
     );
@@ -369,16 +375,23 @@ export default function App() {
     [showToast]
   );
 
-  const cycleResizeMode = useCallback(() => {
-    const controller = controllerRef.current;
-    if (!controller || !prefsRef.current) return;
-    const next = nextResizeMode(controller.getResizeMode());
-    controller.setResizeMode(next);
-    setResizeModeState(next);
-    prefsRef.current = { ...prefsRef.current, resizeMode: next };
+  const toggleAutoCaptionPref = useCallback(() => {
+    if (!prefsRef.current) return;
+    const next = !autoCaptionRef.current;
+    autoCaptionRef.current = next;
+    setAutoCaptionState(next);
+    prefsRef.current = { ...prefsRef.current, autoCaption: next };
     savePreferences(prefsRef.current);
-    const index = RESIZE_MODES.indexOf(next) + 1;
-    showToast(`Resize: ${RESIZE_MODE_LABELS[next]} (${index}/${RESIZE_MODES.length})`);
+    showToast(next ? 'Auto Title: On' : 'Auto Title: Off (press Down anytime)');
+  }, [showToast]);
+
+  const togglePanelLayoutPref = useCallback(() => {
+    if (!prefsRef.current) return;
+    const next = togglePanelLayout(prefsRef.current.panelLayout);
+    setPanelLayoutState(next);
+    prefsRef.current = { ...prefsRef.current, panelLayout: next };
+    savePreferences(prefsRef.current);
+    showToast(`Panel: ${PANEL_LAYOUT_LABELS[next]}`);
   }, [showToast]);
 
   const cycleCollectionFilter = useCallback(() => {
@@ -422,15 +435,11 @@ export default function App() {
     const controller = controllerRef.current;
     if (!controller) return;
 
-    // When the full placard + control pills are open, let Left/Right move native tvOS focus
-    // across the pills, and let Up / Down / Menu dismiss the overlay cleanly.
+    // When the full Liquid Glass panel modal is open, let Left/Right/Up/Down move native tvOS focus
+    // freely across both rows (Bottom Deck) or the vertical list (Wall Sidebar); Back closes natively.
     if (placardModeRef.current === 'full') {
       switch (event.eventType) {
         case 'menu':
-        case 'up':
-        case 'swipeUp':
-        case 'down':
-        case 'swipeDown':
           hidePlacard();
           break;
         case 'playPause':
@@ -514,8 +523,9 @@ export default function App() {
           entry={activeEntry.entry}
           roomTitle={activeEntry.roomTitle}
           frameLabel={FRAME_MODE_LABELS[frameMode]}
-          resizeLabel={RESIZE_MODE_LABELS[resizeMode]}
           collectionLabel={COLLECTION_FILTER_LABELS[collectionFilter]}
+          panelLayout={panelLayout}
+          autoCaption={autoCaption}
           mode={placardMode}
           isFavorite={favoriteIds.includes(activeEntry.entry.id)}
           isHeld={held}
@@ -526,12 +536,16 @@ export default function App() {
             cycleFrameMode('next');
             refreshFullPlacard();
           }}
-          onCycleResize={() => {
-            cycleResizeMode();
-            refreshFullPlacard();
-          }}
           onCycleCollection={() => {
             cycleCollectionFilter();
+            refreshFullPlacard();
+          }}
+          onToggleAutoCaption={() => {
+            toggleAutoCaptionPref();
+            refreshFullPlacard();
+          }}
+          onTogglePanelLayout={() => {
+            togglePanelLayoutPref();
             refreshFullPlacard();
           }}
           onToggleFavorite={() => {

@@ -23,7 +23,8 @@ test('formatArtist splits biography from artist name cleanly', () => {
 test('sanitizePreferences migrates legacy frame modes, validates collection filters, and deduplicates ID lists', () => {
   const clean = sanitizePreferences({
     frameMode: 'not-a-mode',
-    resizeMode: 'invalid-resize',
+    panelLayout: 'invalid-layout',
+    autoCaption: 'nope',
     collectionFilter: 'invalid-filter',
     favoriteIds: ['a', 'a', 123, 'b'],
     hiddenIds: ['x'],
@@ -31,8 +32,9 @@ test('sanitizePreferences migrates legacy frame modes, validates collection filt
   });
   expect(clean).toEqual({
     frameMode: null,
-    resizeMode: null,
     collectionFilter: null,
+    panelLayout: 'deck',
+    autoCaption: true,
     favoriteIds: ['a', 'b'],
     hiddenIds: ['x'],
     seenIds: ['s1', 's2'],
@@ -40,14 +42,16 @@ test('sanitizePreferences migrates legacy frame modes, validates collection filt
 
   const migrated = sanitizePreferences({
     frameMode: 'dark-gallery',
-    resizeMode: 'smart-cover',
+    panelLayout: 'sidebar',
+    autoCaption: false,
     collectionFilter: 'oil-paintings',
     favoriteIds: [],
     hiddenIds: [],
     seenIds: [],
   });
   expect(migrated.frameMode).toBe('obsidian-mat');
-  expect(migrated.resizeMode).toBe('smart-cover');
+  expect(migrated.panelLayout).toBe('sidebar');
+  expect(migrated.autoCaption).toBe(false);
   expect(migrated.collectionFilter).toBe('oil-paintings');
 });
 

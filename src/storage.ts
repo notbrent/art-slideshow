@@ -1,14 +1,28 @@
 import { File, Paths } from 'expo-file-system';
 
 import {
+  DEFAULT_PANEL_LAYOUT,
   emptyPreferences,
+  PANEL_LAYOUT_LABELS,
   recordSeenId,
   sanitizePreferences,
   toggleIdInList,
+  togglePanelLayout,
   type GalleryPreferences,
+  type PanelLayout,
 } from './preferences';
 
-export { emptyPreferences, recordSeenId, sanitizePreferences, toggleIdInList, type GalleryPreferences };
+export {
+  DEFAULT_PANEL_LAYOUT,
+  emptyPreferences,
+  PANEL_LAYOUT_LABELS,
+  recordSeenId,
+  sanitizePreferences,
+  toggleIdInList,
+  togglePanelLayout,
+  type GalleryPreferences,
+  type PanelLayout,
+};
 
 const STATE_FILENAME = 'art-slideshow-state-v1.json';
 

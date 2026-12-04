@@ -5,13 +5,7 @@ import {
   type CollectionFilter,
   type CuratedItem,
 } from './curation';
-import {
-  computeArtworkLayout,
-  DEFAULT_RESIZE_MODE,
-  type ArtworkLayout,
-  type FrameMode,
-  type ResizeMode,
-} from './frame';
+import { computeArtworkLayout, type ArtworkLayout, type FrameMode } from './frame';
 
 export type Shown = {
   entry: CatalogueEntry;
@@ -80,7 +74,6 @@ export type SessionControllerOptions = {
   hiddenIds?: ReadonlySet<string>;
   seenIds?: ReadonlySet<string>;
   initialFrameMode?: FrameMode;
-  initialResizeMode?: ResizeMode;
   initialCollectionFilter?: CollectionFilter;
 };
 
@@ -107,7 +100,6 @@ export class SessionController {
 
   private state: SessionState = 'idle';
   private frameMode: FrameMode;
-  private resizeMode: ResizeMode;
   private sessionId = 0;
   private requestId = 0;
   private fadeId = 0;
@@ -151,7 +143,6 @@ export class SessionController {
     this.config = config;
     this.fx = effects;
     this.frameMode = options.initialFrameMode ?? 'ambient-glow';
-    this.resizeMode = options.initialResizeMode ?? DEFAULT_RESIZE_MODE;
   }
 
   getState(): SessionState {
@@ -160,10 +151,6 @@ export class SessionController {
 
   getFrameMode(): FrameMode {
     return this.frameMode;
-  }
-
-  getResizeMode(): ResizeMode {
-    return this.resizeMode;
   }
 
   getCollectionFilter(): CollectionFilter {
@@ -418,16 +405,6 @@ export class SessionController {
   /** Live-updates the frame mode and immediately re-lays out the visible artwork. */
   setFrameMode(mode: FrameMode): void {
     this.frameMode = mode;
-    this.recomputeActiveLayouts();
-  }
-
-  /** Live-updates the resize mode (Fit / Smart Fill / Cover / Stretch) and immediately re-lays out the artwork. */
-  setResizeMode(mode: ResizeMode): void {
-    this.resizeMode = mode;
-    this.recomputeActiveLayouts();
-  }
-
-  private recomputeActiveLayouts(): void {
     if (this.current) {
       this.current = {
         ...this.current,
@@ -605,7 +582,6 @@ export class SessionController {
       screen,
       {
         mode: this.frameMode,
-        resizeMode: this.resizeMode,
         previousStyleId: this.lastFrameStyleId,
         isPainting: entry.type === 'Painting',
         random: this.fx.random,

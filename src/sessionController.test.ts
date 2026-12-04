@@ -384,9 +384,7 @@ test('setFrameMode re-computes active layout immediately, setCollectionFilter fi
   expect(h.slots.current?.layout.kind).toBe('floater');
 
   h.controller.setFrameMode('full-bleed');
-  h.controller.setResizeMode('cover');
   expect(h.slots.current?.layout.kind).toBe('full-bleed');
-  expect(h.slots.current?.layout.contentFit).toBe('cover');
 
   // Switching to prints-drawings while viewing a Painting immediately advances to a matching Print.
   expect(h.controller.setCollectionFilter('prints-drawings')).toBe(1);

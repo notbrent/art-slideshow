@@ -7,13 +7,10 @@ import {
   FRAME_MODES,
   isFullScreenArtwork,
   nextFrameMode,
-  nextResizeMode,
   OAK_LINEN_STYLES,
   OBSIDIAN_MAT_STYLES,
   pickFrameStyle,
   previousFrameMode,
-  RESIZE_MODES,
-  resolveResizeBehavior,
   SALON_WALL_STYLES,
   WALNUT_FLOATER_STYLES,
 } from './frame';
@@ -127,55 +124,6 @@ test('all curated museum frame modes select their dedicated textures, materials,
   if (glow.kind === 'ambient-glow') {
     expect(AMBIENT_GLOW_STYLES.some((s) => s.id === glow.style.id)).toBe(true);
   }
-});
-
-test('resize modes control Full Screen edge-to-edge filling, smart portrait handling, and stretch', () => {
-  const landscape = { width: 1600, height: 1200 };
-  const portrait = { width: 1100, height: 1700 };
-
-  expect(resolveResizeBehavior(landscape, 'contain')).toEqual({
-    contentFit: 'contain',
-    focalPoint: 'center',
-    fillsAperture: false,
-  });
-  expect(resolveResizeBehavior(landscape, 'smart-cover')).toEqual({
-    contentFit: 'cover',
-    focalPoint: 'center',
-    fillsAperture: true,
-  });
-  expect(resolveResizeBehavior(portrait, 'smart-cover')).toEqual({
-    contentFit: 'contain',
-    focalPoint: 'center',
-    fillsAperture: false,
-  });
-  expect(resolveResizeBehavior(portrait, 'cover')).toEqual({
-    contentFit: 'cover',
-    focalPoint: 'upper',
-    fillsAperture: true,
-  });
-  expect(resolveResizeBehavior(portrait, 'stretch')).toEqual({
-    contentFit: 'fill',
-    focalPoint: 'center',
-    fillsAperture: true,
-  });
-
-  const fullCover = computeArtworkLayout(landscape, screen, {
-    mode: 'full-bleed',
-    resizeMode: 'cover',
-    random: () => 0.5,
-  });
-  expect(fullCover.kind).toBe('full-bleed');
-  if (fullCover.kind === 'full-bleed') {
-    expect(fullCover.placement).toEqual({ left: 0, top: 0, width: 1920, height: 1080 });
-    expect(fullCover.contentFit).toBe('cover');
-  }
-
-  let resize = RESIZE_MODES[0];
-  for (let i = 0; i < RESIZE_MODES.length; i++) {
-    expect(resize).toBe(RESIZE_MODES[i]);
-    resize = nextResizeMode(resize);
-  }
-  expect(resize).toBe(RESIZE_MODES[0]);
 });
 
 test('pickFrameStyle avoids repeating the previous style and next/previousFrameMode cycle cleanly', () => {

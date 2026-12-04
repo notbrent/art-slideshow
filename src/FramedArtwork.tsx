@@ -222,8 +222,7 @@ export function FramedArtwork({ shown, eveningScrimOpacity = 0, onDisplay, onErr
       key={`${requestId}:${entry.id}`}
       style={StyleSheet.absoluteFill}
       source={source}
-      contentFit={layout.contentFit}
-      contentPosition={layout.focalPoint === 'upper' ? { top: '26%', left: '50%' } : 'center'}
+      contentFit="contain"
       enforceEarlyResizing
       cachePolicy="disk"
       onDisplay={() => onDisplay(requestId)}
