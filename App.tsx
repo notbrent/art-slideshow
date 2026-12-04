@@ -15,6 +15,13 @@ import catalogueJson from './assets/catalogue.json';
 import { getTimeOfDayProfile } from './src/ambiance';
 import { filterCatalogue, type CatalogueEntry } from './src/catalogue';
 import {
+  COLLECTION_FILTER_LABELS,
+  COLLECTION_FILTERS,
+  DEFAULT_COLLECTION_FILTER,
+  nextCollectionFilter,
+  type CollectionFilter,
+} from './src/curation';
+import {
   FRAME_MODES,
   FRAME_MODE_LABELS,
   nextFrameMode,
@@ -87,6 +94,8 @@ export default function App() {
 
   const timeProfile = getTimeOfDayProfile(new Date().getHours());
   const initialMode: FrameMode = prefsRef.current.frameMode ?? timeProfile.defaultFrameMode;
+  const initialCollectionFilter: CollectionFilter =
+    prefsRef.current.collectionFilter ?? DEFAULT_COLLECTION_FILTER;
 
   const [slots, setSlots] = useState<DisplaySlots>({ current: null, incoming: null });
   const slotsRef = useRef<DisplaySlots>(slots);
@@ -95,6 +104,7 @@ export default function App() {
   const [ended, setEnded] = useState(false);
   const [held, setHeld] = useState(false);
   const [frameMode, setFrameModeState] = useState<FrameMode>(initialMode);
+  const [collectionFilter, setCollectionFilterState] = useState<CollectionFilter>(initialCollectionFilter);
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() => prefsRef.current!.favoriteIds);
   const [placardMode, setPlacardMode] = useState<PlacardMode>('hidden');
   const placardModeRef = useRef<PlacardMode>('hidden');
@@ -262,6 +272,7 @@ export default function App() {
         hiddenIds: new Set(prefs.hiddenIds),
         seenIds: new Set(prefs.seenIds),
         initialFrameMode: initialMode,
+        initialCollectionFilter,
       }
     );
   }
@@ -328,6 +339,20 @@ export default function App() {
     [showToast]
   );
 
+  const cycleCollectionFilter = useCallback(() => {
+    const controller = controllerRef.current;
+    if (!controller || !prefsRef.current) return;
+    const next = nextCollectionFilter(controller.getCollectionFilter());
+    const count = controller.setCollectionFilter(next);
+    setCollectionFilterState(next);
+    prefsRef.current = { ...prefsRef.current, collectionFilter: next };
+    savePreferences(prefsRef.current);
+    const index = COLLECTION_FILTERS.indexOf(next) + 1;
+    showToast(
+      `Collection: ${COLLECTION_FILTER_LABELS[next]} (${count.toLocaleString()} works · ${index}/${COLLECTION_FILTERS.length})`
+    );
+  }, [showToast]);
+
   const handleSelect = useCallback(() => {
     const controller = controllerRef.current;
     if (!controller) return;
@@ -372,6 +397,9 @@ export default function App() {
         cycleFrameMode('previous');
         break;
       case 'down':
+      case 'swipeDown':
+        cycleCollectionFilter();
+        break;
       case 'longSelect':
         toggleFavoriteCurrent();
         break;
@@ -417,6 +445,7 @@ export default function App() {
           entry={activeEntry.entry}
           roomTitle={activeEntry.roomTitle}
           frameLabel={FRAME_MODE_LABELS[frameMode]}
+          collectionLabel={COLLECTION_FILTER_LABELS[collectionFilter]}
           mode={placardMode}
           isFavorite={favoriteIds.includes(activeEntry.entry.id)}
           isHeld={held}

@@ -1,6 +1,68 @@
 import type { CatalogueEntry } from './catalogue';
 import { shuffledOrder } from './session';
 
+export type CollectionFilter = 'color-paintings' | 'oil-paintings' | 'color-art' | 'prints-drawings' | 'all';
+
+export const COLLECTION_FILTERS: readonly CollectionFilter[] = [
+  'color-paintings',
+  'oil-paintings',
+  'color-art',
+  'prints-drawings',
+  'all',
+];
+
+export const DEFAULT_COLLECTION_FILTER: CollectionFilter = 'color-paintings';
+
+export const COLLECTION_FILTER_LABELS: Record<CollectionFilter, string> = {
+  'color-paintings': 'Color Paintings',
+  'oil-paintings': 'Oil & Canvas',
+  'color-art': 'All Color Works',
+  'prints-drawings': 'Prints & Drawings',
+  all: 'Full Archive',
+};
+
+export function nextCollectionFilter(current: CollectionFilter): CollectionFilter {
+  const idx = COLLECTION_FILTERS.indexOf(current);
+  return COLLECTION_FILTERS[(idx + 1) % COLLECTION_FILTERS.length];
+}
+
+const COLOR_TECHNIQUE_RE =
+  /\b(oil|tempera|acrylic|watercolor|watercolour|gouache|pastel|color|colour|chromolithograph|polychrome|gold|enamel|pigment|fresco|encaustic|hand-colored|hand colored|colored|tinted|screenprint|serigraph|silkscreen|sanguine)\b/i;
+const MONO_INK_RE = /\bink\b/i;
+const OIL_CANVAS_RE = /\b(oil|acrylic|tempera|canvas|fabric|wood|panel|board|linen|copper|watercolor|gouache|pastel|fresco)\b/i;
+const GUM_TEMPERA_RE = /\bgum tempera\b/i;
+const COLOR_PRINT_OR_DRAWING_RE =
+  /\b(color|colour|watercolor|watercolour|gouache|pastel|chromolithograph|hand-colored|hand colored|screenprint|serigraph)\b/i;
+
+export function matchesCollectionFilter(entry: CatalogueEntry, filter: CollectionFilter): boolean {
+  if (filter === 'all') return true;
+  const technique = entry.technique ?? '';
+
+  if (filter === 'oil-paintings') {
+    if (entry.type !== 'Painting') return false;
+    if (!technique) return true;
+    return OIL_CANVAS_RE.test(technique) && !GUM_TEMPERA_RE.test(technique);
+  }
+
+  if (filter === 'color-paintings') {
+    if (entry.type !== 'Painting') return false;
+    // Exclude pure monochrome ink scrolls/albums unless paired with color/gold/pigment/oil/tempera.
+    if (MONO_INK_RE.test(technique) && !COLOR_TECHNIQUE_RE.test(technique)) return false;
+    return true;
+  }
+
+  if (filter === 'color-art') {
+    if (matchesCollectionFilter(entry, 'color-paintings')) return true;
+    return COLOR_PRINT_OR_DRAWING_RE.test(technique);
+  }
+
+  if (filter === 'prints-drawings') {
+    return entry.type === 'Print' || entry.type === 'Drawing';
+  }
+
+  return true;
+}
+
 export type CuratedItem = {
   entry: CatalogueEntry;
   roomTitle: string;
@@ -11,6 +73,7 @@ type CuratorOptions = {
   favoriteIds?: ReadonlySet<string>;
   hiddenIds?: ReadonlySet<string>;
   seenIds?: ReadonlySet<string>;
+  collectionFilter?: CollectionFilter;
   random?: () => number;
 };
 
@@ -32,12 +95,13 @@ export function artistKey(artist: string): string {
 
 /**
  * Heuristic couch-viewing quality score:
- * prioritizes attributed works, paintings, and landscape compositions;
+ * prioritizes attributed works, colorful oil/tempera paintings, and landscape compositions;
  * gently down-weights book leaves / manuscript pages and unattributed scans.
  */
 export function artworkWeight(entry: CatalogueEntry): number {
   let score = 1.0;
   if (entry.type === 'Painting') score *= 2.4;
+  if (entry.technique && /\boil\b/i.test(entry.technique)) score *= 1.5;
   if (entry.width >= entry.height) score *= 1.45;
   if (entry.artist.trim().length === 0) score *= 0.35;
   if (BOOK_LEAF_RE.test(entry.title)) score *= 0.25;
@@ -111,7 +175,7 @@ const THEMATIC_ROOMS: readonly RoomSpec[] = [
     },
   },
   {
-    title: 'Japanese Woodblocks & Drawings',
+    title: 'Japanese Art & Woodblocks',
     match: (e) => /\bJapanese\b/i.test(e.artist) && !BOOK_LEAF_RE.test(e.title),
   },
   {
@@ -155,8 +219,8 @@ const SPOTLIGHT_ARTISTS = [
 
 /**
  * Generates an endless, curated stream of artworks grouped into quiet thematic "rooms"
- * (6–7 works per room) rather than jarring random jumps, while prioritizing unseen works,
- * weighting favorites gently, and excluding hidden works.
+ * (6–7 works per room) rather than jarring random jumps, respecting the active `CollectionFilter`,
+ * prioritizing unseen works, weighting favorites gently, and excluding hidden works.
  */
 export class GalleryCurator {
   private readonly catalogue: readonly CatalogueEntry[];
@@ -165,6 +229,7 @@ export class GalleryCurator {
   private favoriteIds: Set<string>;
   private hiddenIds: Set<string>;
   private seenIds: Set<string>;
+  private collectionFilter: CollectionFilter;
   private queue: CuratedItem[] = [];
   private roomOrder: number[] = [];
   private roomsBuilt = 0;
@@ -176,14 +241,38 @@ export class GalleryCurator {
     this.favoriteIds = new Set(options.favoriteIds ?? []);
     this.hiddenIds = new Set(options.hiddenIds ?? []);
     this.seenIds = new Set(options.seenIds ?? []);
+    this.collectionFilter = options.collectionFilter ?? DEFAULT_COLLECTION_FILTER;
 
-    // Open with a bundled starter masterpiece for instant cold launch (<150ms) and couch-worthy opening.
-    const starters = this.starterEntries.filter((e) => !this.hiddenIds.has(e.id));
+    // Open with a matching bundled starter masterpiece for instant cold launch (<150ms).
+    const starters = this.starterEntries.filter(
+      (e) => !this.hiddenIds.has(e.id) && matchesCollectionFilter(e, this.collectionFilter)
+    );
     if (starters.length > 0) {
       const order = shuffledOrder(starters.length, this.random);
       const first = starters[order[0]];
       this.queue.push({ entry: first, roomTitle: 'Curated Highlights' });
     }
+  }
+
+  getCollectionFilter(): CollectionFilter {
+    return this.collectionFilter;
+  }
+
+  countMatching(filter: CollectionFilter = this.collectionFilter): number {
+    let count = 0;
+    for (const e of this.catalogue) {
+      if (!this.hiddenIds.has(e.id) && matchesCollectionFilter(e, filter)) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  setCollectionFilter(filter: CollectionFilter): void {
+    if (this.collectionFilter === filter) return;
+    this.collectionFilter = filter;
+    this.queue = [];
+    this.roomOrder = [];
   }
 
   markSeen(id: string): void {
@@ -223,13 +312,17 @@ export class GalleryCurator {
   }
 
   private availablePool(): CatalogueEntry[] {
-    const visible = this.catalogue.filter((e) => !this.hiddenIds.has(e.id));
-    if (visible.length === 0) return [];
-    const unseen = visible.filter((e) => !this.seenIds.has(e.id));
-    // Once nearly the whole archive has been viewed, reset the seen window so discovery continues cleanly.
-    if (unseen.length < ROOM_SIZE) {
-      this.seenIds.clear();
-      return visible;
+    const visible = this.catalogue.filter(
+      (e) => !this.hiddenIds.has(e.id) && matchesCollectionFilter(e, this.collectionFilter)
+    );
+    // Graceful fallback if a custom test catalogue has no entries matching the filter (e.g. untyped fixtures).
+    const base = visible.length > 0 ? visible : this.catalogue.filter((e) => !this.hiddenIds.has(e.id));
+    if (base.length === 0) return [];
+    const unseen = base.filter((e) => !this.seenIds.has(e.id));
+    // Once nearly the whole filtered archive has been viewed, reset the seen window so discovery continues cleanly.
+    if (unseen.length < Math.min(ROOM_SIZE, base.length)) {
+      for (const e of base) this.seenIds.delete(e.id);
+      return base;
     }
     return unseen;
   }
@@ -240,9 +333,14 @@ export class GalleryCurator {
 
     this.roomsBuilt += 1;
 
-    // Every 4th room, weave in a Favorites room if the user has starred works.
+    // Every 4th room, weave in a Favorites room if the user has starred works matching the filter.
     if (this.roomsBuilt % 4 === 0 && this.favoriteIds.size >= 2) {
-      const favs = this.catalogue.filter((e) => this.favoriteIds.has(e.id) && !this.hiddenIds.has(e.id));
+      const favs = this.catalogue.filter(
+        (e) =>
+          this.favoriteIds.has(e.id) &&
+          !this.hiddenIds.has(e.id) &&
+          matchesCollectionFilter(e, this.collectionFilter)
+      );
       if (favs.length > 0) {
         const picked = pickWeighted(favs, Math.min(4, favs.length), this.random);
         for (const entry of picked) {
@@ -269,8 +367,8 @@ export class GalleryCurator {
       }
     }
 
-    // Always include an open-archive discovery room so rare gems across all 14.7k works surface too.
-    allRooms.push({ title: 'Archive Discovery', entries: pool });
+    // Always include an open-archive discovery room for the active filter.
+    allRooms.push({ title: COLLECTION_FILTER_LABELS[this.collectionFilter], entries: pool });
 
     if (this.roomOrder.length === 0 || this.roomOrder.some((i) => i >= allRooms.length)) {
       this.roomOrder = shuffledOrder(allRooms.length, this.random);

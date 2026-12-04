@@ -10,6 +10,7 @@ type PlacardProps = {
   entry: CatalogueEntry;
   roomTitle: string;
   frameLabel: string;
+  collectionLabel: string;
   mode: PlacardMode;
   isFavorite: boolean;
   isHeld: boolean;
@@ -26,6 +27,7 @@ export function MuseumPlacard({
   entry,
   roomTitle,
   frameLabel,
+  collectionLabel,
   mode,
   isFavorite,
   isHeld,
@@ -49,6 +51,10 @@ export function MuseumPlacard({
   }, [opacity, visible]);
 
   const subtitleParts = [artist.name || 'Artist unknown', entry.date].filter(Boolean);
+  const formattedTechnique = entry.technique
+    ? entry.technique.charAt(0).toUpperCase() + entry.technique.slice(1)
+    : '';
+  const detailParts = [formattedTechnique, artist.detail].filter(Boolean);
   const accessibilityLabel = [entry.title, ...subtitleParts, 'Cleveland Museum of Art'].join('. ');
   const renderedMode = lastModeRef.current;
 
@@ -86,6 +92,7 @@ export function MuseumPlacard({
         <View style={styles.placardCard}>
           <View style={styles.eyebrowRow}>
             <Text style={styles.eyebrow}>{roomTitle.toUpperCase()}</Text>
+            <Text style={styles.frameTag}>·  {collectionLabel.toUpperCase()}</Text>
             <Text style={styles.frameTag}>·  {frameLabel.toUpperCase()}</Text>
             {isFavorite && <Text style={styles.badge}>★ FAVORITE</Text>}
             {isHeld && <Text style={styles.badge}>⏸ HELD</Text>}
@@ -96,14 +103,14 @@ export function MuseumPlacard({
           <Text style={styles.meta} numberOfLines={1}>
             {subtitleParts.join('  ·  ')}
           </Text>
-          {artist.detail.length > 0 && (
+          {detailParts.length > 0 && (
             <Text style={styles.detail} numberOfLines={1}>
-              {artist.detail}
+              {detailParts.join('  ·  ')}
             </Text>
           )}
           <View style={styles.footerRow}>
             <Text style={styles.source}>Cleveland Museum of Art · CC0</Text>
-            <Text style={styles.hints}>◀ ▶ Browse   ·   ⏯ Hold   ·   ▲ Frame   ·   ▼ Favorite   ·   Hold ▼ Hide</Text>
+            <Text style={styles.hints}>◀ ▶ Browse   ·   ▲ Frame   ·   ▼ Collection   ·   ⏯ Hold   ·   Hold Select ★</Text>
           </View>
         </View>
       )}

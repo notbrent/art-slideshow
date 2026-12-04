@@ -1,5 +1,10 @@
 import type { CatalogueEntry, Size } from './catalogue';
-import { GalleryCurator, type CuratedItem } from './curation';
+import {
+  GalleryCurator,
+  matchesCollectionFilter,
+  type CollectionFilter,
+  type CuratedItem,
+} from './curation';
 import { computeArtworkLayout, type ArtworkLayout, type FrameMode } from './frame';
 
 export type Shown = {
@@ -69,6 +74,7 @@ export type SessionControllerOptions = {
   hiddenIds?: ReadonlySet<string>;
   seenIds?: ReadonlySet<string>;
   initialFrameMode?: FrameMode;
+  initialCollectionFilter?: CollectionFilter;
 };
 
 const MAX_HISTORY = 50;
@@ -131,11 +137,12 @@ export class SessionController {
       favoriteIds: options.favoriteIds,
       hiddenIds: options.hiddenIds,
       seenIds: options.seenIds,
+      collectionFilter: options.initialCollectionFilter,
       random: effects.random,
     });
     this.config = config;
     this.fx = effects;
-    this.frameMode = options.initialFrameMode ?? 'dark-gallery';
+    this.frameMode = options.initialFrameMode ?? 'obsidian-mat';
   }
 
   getState(): SessionState {
@@ -144,6 +151,14 @@ export class SessionController {
 
   getFrameMode(): FrameMode {
     return this.frameMode;
+  }
+
+  getCollectionFilter(): CollectionFilter {
+    return this.curator.getCollectionFilter();
+  }
+
+  countMatchingCollection(filter?: CollectionFilter): number {
+    return this.curator.countMatching(filter);
   }
 
   isHeld(): boolean {
@@ -405,6 +420,24 @@ export class SessionController {
     this.emitSlots();
   }
 
+  /** Updates the active collection filter and immediately advances if the current piece does not match. */
+  setCollectionFilter(filter: CollectionFilter): number {
+    this.curator.setCollectionFilter(filter);
+    const matchingCount = this.curator.countMatching(filter);
+    const displayed = this.getDisplayed();
+    if (
+      this.state !== 'idle' &&
+      this.state !== 'paused' &&
+      displayed &&
+      !matchesCollectionFilter(displayed.entry, filter)
+    ) {
+      this.next(/* manual */ true);
+    } else if (this.state === 'showing') {
+      this.prefetchUpcoming();
+    }
+    return matchingCount;
+  }
+
   setFavorite(id: string, isFavorite: boolean): void {
     this.curator.setFavorite(id, isFavorite);
   }
@@ -554,7 +587,7 @@ export class SessionController {
         random: this.fx.random,
       }
     );
-    if (layout.kind !== 'minimal') {
+    if (layout.kind !== 'full-bleed') {
       this.lastFrameStyleId = layout.style.id;
     }
     return layout;

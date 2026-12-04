@@ -15,7 +15,7 @@ export function getTimeOfDayProfile(hour: number): TimeOfDayProfile {
   const isEvening = hour >= 20 || hour < 7;
   return {
     isEvening,
-    defaultFrameMode: 'dark-gallery',
+    defaultFrameMode: 'obsidian-mat',
     eveningScrimOpacity: isEvening ? 0.14 : 0,
   };
 }

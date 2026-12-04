@@ -15,6 +15,7 @@ export type ClevelandRecord = {
   title: string | null;
   creation_date: string | null;
   type: string;
+  technique?: string | null;
   creators?: { description: string | null; role: string | null }[] | null;
   images?: Record<string, { url: string; width: string; height: string } | null> | null;
 };
@@ -73,6 +74,7 @@ export function importRecord(
         date: record.creation_date ?? '',
         rights: 'CC0',
         type: record.type,
+        ...(record.technique?.trim() ? { technique: record.technique.trim() } : {}),
       };
     }
   }

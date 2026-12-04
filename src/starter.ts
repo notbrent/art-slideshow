@@ -17,6 +17,7 @@ export const STARTER_ENTRIES: readonly CatalogueEntry[] = [
     date: '1888',
     rights: 'CC0',
     type: 'Painting',
+    technique: 'oil on canvas',
   },
   {
     id: '1947.209',
@@ -30,6 +31,7 @@ export const STARTER_ENTRIES: readonly CatalogueEntry[] = [
     date: '1889',
     rights: 'CC0',
     type: 'Painting',
+    technique: 'oil on fabric',
   },
   {
     id: '2020.113',
@@ -43,6 +45,7 @@ export const STARTER_ENTRIES: readonly CatalogueEntry[] = [
     date: '1902',
     rights: 'CC0',
     type: 'Painting',
+    technique: 'oil on canvas',
   },
   {
     id: '1916.939',
@@ -56,5 +59,6 @@ export const STARTER_ENTRIES: readonly CatalogueEntry[] = [
     date: '1833',
     rights: 'CC0',
     type: 'Print',
+    technique: 'color woodblock print',
   },
 ];

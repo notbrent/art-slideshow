@@ -14,6 +14,8 @@ export type CatalogueEntry = {
   rights: string;
   /** Medium category when available (e.g. 'Painting', 'Drawing', 'Print'). */
   type?: string;
+  /** Specific medium/technique when available (e.g. 'oil on canvas', 'color woodblock print'). */
+  technique?: string;
 };
 
 export type Size = { width: number; height: number };

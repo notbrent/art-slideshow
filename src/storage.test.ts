@@ -20,19 +20,31 @@ test('formatArtist splits biography from artist name cleanly', () => {
   expect(formatArtist('')).toEqual({ name: '', detail: '' });
 });
 
-test('sanitizePreferences drops invalid frame modes and deduplicates ID lists', () => {
+test('sanitizePreferences migrates legacy frame modes, validates collection filters, and deduplicates ID lists', () => {
   const clean = sanitizePreferences({
     frameMode: 'not-a-mode',
+    collectionFilter: 'invalid-filter',
     favoriteIds: ['a', 'a', 123, 'b'],
     hiddenIds: ['x'],
     seenIds: ['s1', 's2', 's1'],
   });
   expect(clean).toEqual({
     frameMode: null,
+    collectionFilter: null,
     favoriteIds: ['a', 'b'],
     hiddenIds: ['x'],
     seenIds: ['s1', 's2'],
   });
+
+  const migrated = sanitizePreferences({
+    frameMode: 'dark-gallery',
+    collectionFilter: 'oil-paintings',
+    favoriteIds: [],
+    hiddenIds: [],
+    seenIds: [],
+  });
+  expect(migrated.frameMode).toBe('obsidian-mat');
+  expect(migrated.collectionFilter).toBe('oil-paintings');
 });
 
 test('recordSeenId and toggleIdInList maintain clean uniqueness', () => {

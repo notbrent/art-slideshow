@@ -370,14 +370,22 @@ test('AppState returning active after expired session starts a fresh session cle
   expect(h.slots.current).not.toBeNull();
 });
 
-test('setFrameMode re-computes active layout immediately and hideCurrent advances', () => {
-  const h = createHarness([makeEntry('a'), makeEntry('b')]);
+test('setFrameMode re-computes active layout immediately, setCollectionFilter filters live, and hideCurrent advances', () => {
+  const h = createHarness([
+    makeEntry('a', { type: 'Painting', technique: 'oil on canvas' }),
+    makeEntry('b', { type: 'Print', technique: 'etching' }),
+    makeEntry('c', { type: 'Painting', technique: 'oil on canvas' }),
+  ]);
   h.controller.start();
   h.controller.onDisplay(h.slots.current!.requestId);
-  expect(h.slots.current?.layout.kind).toBe('full-frame');
+  expect(h.slots.current?.layout.kind).toBe('mat');
 
-  h.controller.setFrameMode('floating');
-  expect(h.slots.current?.layout.kind).toBe('floating');
+  h.controller.setFrameMode('slim-gallery');
+  expect(h.slots.current?.layout.kind).toBe('slim-frame');
+
+  // Switching to prints-drawings while viewing a Painting immediately advances to a matching Print.
+  expect(h.controller.setCollectionFilter('prints-drawings')).toBe(1);
+  expect(h.slots.incoming?.entry.id).toBe('b');
 
   const currentId = h.slots.current!.entry.id;
   const hiddenId = h.controller.hideCurrent();

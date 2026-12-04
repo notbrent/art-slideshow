@@ -1,7 +1,14 @@
 import { expect, test } from 'bun:test';
 
 import type { CatalogueEntry } from './catalogue';
-import { artistKey, artworkWeight, GalleryCurator, parseYear } from './curation';
+import {
+  artistKey,
+  artworkWeight,
+  GalleryCurator,
+  matchesCollectionFilter,
+  nextCollectionFilter,
+  parseYear,
+} from './curation';
 
 function makeWork(id: string, overrides: Partial<CatalogueEntry> = {}): CatalogueEntry {
   return {
@@ -60,4 +67,33 @@ test('GalleryCurator opens with a starter highlight, excludes hidden works, and 
     if (next) ids.push(next.entry.id);
   }
   expect(ids).not.toContain('m-0');
+});
+
+test('matchesCollectionFilter separates colorful paintings from monochrome prints and ink scrolls', () => {
+  const oil = makeWork('oil', { type: 'Painting', technique: 'oil on canvas' });
+  const tempera = makeWork('temp', { type: 'Painting', technique: 'gum tempera, ink, and gold on paper' });
+  const monoScroll = makeWork('scroll', { type: 'Painting', technique: 'hanging scroll; ink on paper' });
+  const colorWoodblock = makeWork('wood', { type: 'Print', technique: 'color woodblock print' });
+  const bwEtching = makeWork('etch', { type: 'Print', technique: 'etching' });
+  const graphite = makeWork('draw', { type: 'Drawing', technique: 'graphite' });
+
+  expect(matchesCollectionFilter(oil, 'color-paintings')).toBe(true);
+  expect(matchesCollectionFilter(tempera, 'color-paintings')).toBe(true);
+  expect(matchesCollectionFilter(monoScroll, 'color-paintings')).toBe(false);
+  expect(matchesCollectionFilter(colorWoodblock, 'color-paintings')).toBe(false);
+  expect(matchesCollectionFilter(bwEtching, 'color-paintings')).toBe(false);
+
+  expect(matchesCollectionFilter(oil, 'oil-paintings')).toBe(true);
+  expect(matchesCollectionFilter(tempera, 'oil-paintings')).toBe(false);
+
+  expect(matchesCollectionFilter(colorWoodblock, 'color-art')).toBe(true);
+  expect(matchesCollectionFilter(bwEtching, 'color-art')).toBe(false);
+  expect(matchesCollectionFilter(graphite, 'color-art')).toBe(false);
+
+  expect(matchesCollectionFilter(bwEtching, 'prints-drawings')).toBe(true);
+  expect(matchesCollectionFilter(graphite, 'prints-drawings')).toBe(true);
+  expect(matchesCollectionFilter(oil, 'prints-drawings')).toBe(false);
+
+  expect(nextCollectionFilter('color-paintings')).toBe('oil-paintings');
+  expect(nextCollectionFilter('all')).toBe('color-paintings');
 });
