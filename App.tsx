@@ -1,15 +1,18 @@
 import { Image } from 'expo-image';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
+import { Observe, ObserveErrorBoundary, ObserveRoot, useObserve } from 'expo-observe';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Animated,
   AppState,
   BackHandler,
+  Easing,
   PixelRatio,
   Pressable,
   StyleSheet,
   useTVEventHandler,
   useWindowDimensions,
+  View,
 } from 'react-native';
 
 import catalogueJson from './assets/catalogue.json';
@@ -30,6 +33,11 @@ import {
   type FrameMode,
 } from './src/frame';
 import { FramedArtwork } from './src/FramedArtwork';
+import {
+  PIXEL_SHIFT_GLIDE_MS,
+  pixelShiftIntervalMs,
+  pixelShiftOffsetForStep,
+} from './src/pixelShift';
 import { MuseumPlacard, StatusPill, type PlacardMode } from './src/Placard';
 import { parseIntervalMs } from './src/session';
 import { SessionController, type DisplaySlots } from './src/sessionController';
@@ -57,6 +65,9 @@ const MANUAL_CROSSFADE_MS = 420;
 const CROSSFADE_LOAD_GRACE_MS = 10 * 1000;
 /** An image that is not on screen this long after it was requested counts as a failure. */
 const LOAD_TIMEOUT_MS = 60 * 1000;
+/** Shorter timeout for user-initiated Right/Left presses so a stalled network fails over quickly. */
+const MANUAL_LOAD_TIMEOUT_MS = 12 * 1000;
+const LOADING_NOTICE_DELAY_MS = 350;
 const RETRY_DELAY_MS = 5 * 1000;
 const MAX_FAILURES = 5;
 /** Hard OLED safety cap for Play/Pause hold before auto-resuming rotation. */
@@ -65,9 +76,9 @@ const CAPTION_DURATION_MS = 6 * 1000;
 const PLACARD_DURATION_MS = 15 * 1000;
 const TOAST_DURATION_MS = 3000;
 const KEEP_AWAKE_TAG = 'session';
-/** Cap SDWebImage caches so multi-megabyte print JPEGs do not grow without bound on tvOS. */
-const MAX_DISK_CACHE_BYTES = 50 * 1024 * 1024;
-const MAX_MEMORY_CACHE_COUNT = 2;
+/** Cap SDWebImage caches so multi-megabyte print JPEGs do not grow without bound on tvOS while keeping recent history & frame switches instant. */
+const MAX_DISK_CACHE_BYTES = 100 * 1024 * 1024;
+const MAX_MEMORY_CACHE_COUNT = 6;
 
 Image.configureCache({
   maxDiskSize: MAX_DISK_CACHE_BYTES,
@@ -87,7 +98,12 @@ Image.configureCache({
  * - Long-press Select: favorite current work
  * - Long-press Down: hide current work
  */
-export default function App() {
+function ArtSlideshowApp() {
+  const { markInteractive } = useObserve();
+  const markedInteractiveRef = useRef(false);
+  const markInteractiveRef = useRef(markInteractive);
+  markInteractiveRef.current = markInteractive;
+
   const screen = useWindowDimensions();
   const screenRef = useRef(screen);
   screenRef.current = screen;
@@ -122,9 +138,49 @@ export default function App() {
   placardModeRef.current = placardMode;
   const [placardJitterX, setPlacardJitterX] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
+  const [loadingSlow, setLoadingSlow] = useState(false);
 
   const placardTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const orbitX = useRef(new Animated.Value(0)).current;
+  const orbitY = useRef(new Animated.Value(0)).current;
+  const orbitStepRef = useRef(0);
+
+  // Samsung OLED-style continuous pixel shift: imperceptibly glides the entire framed stage
+  // along a 25-point clockwise 5×5 orbit (±6pt / ±12px at 4K) every 60s while Held (90s during
+  // normal playback) so static frame edges and painting details never hammer identical subpixels.
+  useEffect(() => {
+    if (ended) return;
+    const intervalMs = pixelShiftIntervalMs(held);
+    const id = setInterval(() => {
+      if (AppState.currentState !== 'active') return;
+      orbitStepRef.current += 1;
+      const next = pixelShiftOffsetForStep(orbitStepRef.current);
+      Animated.parallel([
+        Animated.timing(orbitX, {
+          toValue: next.x,
+          duration: PIXEL_SHIFT_GLIDE_MS,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(orbitY, {
+          toValue: next.y,
+          duration: PIXEL_SHIFT_GLIDE_MS,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+      ]).start();
+    }, intervalMs);
+    return () => clearInterval(id);
+  }, [ended, held, orbitX, orbitY]);
+
+  useEffect(() => {
+    Observe.setGlobalAttributes({
+      frame_mode: frameMode,
+      collection_filter: collectionFilter,
+      panel_layout: panelLayout,
+    });
+  }, [frameMode, collectionFilter, panelLayout]);
 
   // Per-requestId Animated.Value map so promoting `incoming` -> `current` keeps the exact
   // native Image view mounted at opacity 1 with zero blink or re-decode.
@@ -178,6 +234,8 @@ export default function App() {
         manualCrossfadeMs: MANUAL_CROSSFADE_MS,
         crossfadeLoadGraceMs: CROSSFADE_LOAD_GRACE_MS,
         loadTimeoutMs: LOAD_TIMEOUT_MS,
+        manualLoadTimeoutMs: MANUAL_LOAD_TIMEOUT_MS,
+        loadingNoticeDelayMs: LOADING_NOTICE_DELAY_MS,
         retryDelayMs: RETRY_DELAY_MS,
         maxFailures: MAX_FAILURES,
         maxHoldMs: MAX_HOLD_MS,
@@ -199,7 +257,31 @@ export default function App() {
           if (nextEnded) hidePlacard();
         },
         onHoldChange: setHeld,
+        onLoadingSlowChange: setLoadingSlow,
+        onLoadFailure: ({ entry, reason, message, failures, manual }) => {
+          Observe.logEvent('artwork.load_failed', {
+            severity: 'warn',
+            attributes: {
+              artwork_id: entry.id,
+              reason,
+              failures,
+              manual,
+              ...(message ? { error_message: message } : {}),
+            },
+          });
+        },
+        onOfflineFallback: (entry) => {
+          showToast('Offline — showing saved gallery');
+          Observe.logEvent('artwork.offline_fallback', {
+            severity: 'warn',
+            attributes: { artwork_id: entry.id },
+          });
+        },
         onArtworkDisplayed: (entry) => {
+          if (!markedInteractiveRef.current) {
+            markedInteractiveRef.current = true;
+            markInteractiveRef.current();
+          }
           if (prefsRef.current) {
             prefsRef.current = {
               ...prefsRef.current,
@@ -487,88 +569,103 @@ export default function App() {
 
   const activeEntry = controllerRef.current?.getDisplayed() ?? slots.current;
   const renderedSlots = [slots.current, slots.incoming].filter((s): s is NonNullable<typeof s> => s !== null);
+  const statusMessage = toast ?? (loadingSlow ? 'Loading artwork…' : null);
 
   return (
-    <Pressable
-      style={styles.screen}
-      hasTVPreferredFocus={placardMode !== 'full'}
-      focusable={placardMode !== 'full'}
-      tvParallaxProperties={{ enabled: false }}
-    >
-      {renderedSlots.map((slot) => {
-        const isIncoming = slots.incoming?.requestId === slot.requestId;
-        return (
-          <Animated.View
-            key={slot.requestId}
-            style={[
-              StyleSheet.absoluteFill,
-              {
-                opacity: getOpacity(slot.requestId),
-                zIndex: isIncoming ? 2 : 1,
-              },
-            ]}
-          >
-            <FramedArtwork
-              shown={slot}
-              eveningScrimOpacity={timeProfile.eveningScrimOpacity}
-              onDisplay={(reqId) => controllerRef.current?.onDisplay(reqId)}
-              onError={(reqId) => controllerRef.current?.onError(reqId)}
-            />
-          </Animated.View>
-        );
-      })}
+    <ObserveErrorBoundary fallback={() => <View style={styles.screen} />}>
+      <Pressable
+        style={styles.screen}
+        hasTVPreferredFocus={placardMode !== 'full'}
+        focusable={placardMode !== 'full'}
+        tvParallaxProperties={{ enabled: false }}
+      >
+        <Animated.View
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              transform: [{ translateX: orbitX }, { translateY: orbitY }],
+            },
+          ]}
+        >
+          {renderedSlots.map((slot) => {
+            const isIncoming = slots.incoming?.requestId === slot.requestId;
+            return (
+              <Animated.View
+                key={slot.requestId}
+                style={[
+                  StyleSheet.absoluteFill,
+                  {
+                    opacity: getOpacity(slot.requestId),
+                    zIndex: isIncoming ? 2 : 1,
+                  },
+                ]}
+              >
+                <FramedArtwork
+                  shown={slot}
+                  eveningScrimOpacity={timeProfile.eveningScrimOpacity}
+                  onDisplay={(reqId) => controllerRef.current?.onDisplay(reqId)}
+                  onError={(reqId, message) => controllerRef.current?.onError(reqId, message)}
+                />
+              </Animated.View>
+            );
+          })}
+        </Animated.View>
 
-      {activeEntry && !ended && (
-        <MuseumPlacard
-          entry={activeEntry.entry}
-          roomTitle={activeEntry.roomTitle}
-          frameLabel={FRAME_MODE_LABELS[frameMode]}
-          collectionLabel={COLLECTION_FILTER_LABELS[collectionFilter]}
-          panelLayout={panelLayout}
-          autoCaption={autoCaption}
-          mode={placardMode}
-          isFavorite={favoriteIds.includes(activeEntry.entry.id)}
-          isHeld={held}
-          jitterX={placardJitterX}
-          toastMessage={toast}
-          onDismiss={hidePlacard}
-          onCycleFrame={() => {
-            cycleFrameMode('next');
-            refreshFullPlacard();
-          }}
-          onCycleCollection={() => {
-            cycleCollectionFilter();
-            refreshFullPlacard();
-          }}
-          onToggleAutoCaption={() => {
-            toggleAutoCaptionPref();
-            refreshFullPlacard();
-          }}
-          onTogglePanelLayout={() => {
-            togglePanelLayoutPref();
-            refreshFullPlacard();
-          }}
-          onToggleFavorite={() => {
-            toggleFavoriteCurrent();
-            refreshFullPlacard();
-          }}
-          onToggleHold={() => {
-            toggleHoldCurrent();
-            refreshFullPlacard();
-          }}
-          onHideArtwork={hideCurrentArtwork}
-          onInteraction={refreshFullPlacard}
-        />
-      )}
+        {activeEntry && !ended && (
+          <MuseumPlacard
+            entry={activeEntry.entry}
+            roomTitle={activeEntry.roomTitle}
+            frameLabel={FRAME_MODE_LABELS[frameMode]}
+            collectionLabel={COLLECTION_FILTER_LABELS[collectionFilter]}
+            panelLayout={panelLayout}
+            autoCaption={autoCaption}
+            mode={placardMode}
+            isFavorite={favoriteIds.includes(activeEntry.entry.id)}
+            isHeld={held}
+            jitterX={placardJitterX}
+            toastMessage={statusMessage}
+            onDismiss={hidePlacard}
+            onCycleFrame={() => {
+              cycleFrameMode('next');
+              refreshFullPlacard();
+            }}
+            onCycleCollection={() => {
+              cycleCollectionFilter();
+              refreshFullPlacard();
+            }}
+            onToggleAutoCaption={() => {
+              toggleAutoCaptionPref();
+              refreshFullPlacard();
+            }}
+            onTogglePanelLayout={() => {
+              togglePanelLayoutPref();
+              refreshFullPlacard();
+            }}
+            onToggleFavorite={() => {
+              toggleFavoriteCurrent();
+              refreshFullPlacard();
+            }}
+            onToggleHold={() => {
+              toggleHoldCurrent();
+              refreshFullPlacard();
+            }}
+            onHideArtwork={hideCurrentArtwork}
+            onInteraction={refreshFullPlacard}
+          />
+        )}
 
-      {placardMode !== 'full' && <StatusPill message={toast} />}
-    </Pressable>
+        {placardMode !== 'full' && <StatusPill message={statusMessage} />}
+      </Pressable>
+    </ObserveErrorBoundary>
   );
 }
+
+export default ObserveRoot.wrap(ArtSlideshowApp);
 
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: '#000',
+    overflow: 'hidden',
   },
 });

@@ -87,6 +87,9 @@ function createHarness(
   let ended = false;
   let held = false;
   let keepAwake = false;
+  let loadingSlow = false;
+  const loadFailures: { id: string; reason: 'error' | 'timeout'; failures: number; manual: boolean }[] = [];
+  const offlineFallbacks: string[] = [];
   const prefetched: string[] = [];
   const pendingCrossfades: { complete: (finished: boolean) => void; durationMs: number }[] = [];
   const pendingFadeOuts: ((finished: boolean) => void)[] = [];
@@ -103,6 +106,20 @@ function createHarness(
       },
       onHoldChange: (next) => {
         held = next;
+      },
+      onLoadingSlowChange: (next) => {
+        loadingSlow = next;
+      },
+      onLoadFailure: (info) => {
+        loadFailures.push({
+          id: info.entry.id,
+          reason: info.reason,
+          failures: info.failures,
+          manual: info.manual,
+        });
+      },
+      onOfflineFallback: (entry) => {
+        offlineFallbacks.push(entry.id);
       },
       setKeepAwake: (active) => {
         keepAwake = active;
@@ -150,6 +167,11 @@ function createHarness(
     get keepAwake() {
       return keepAwake;
     },
+    get loadingSlow() {
+      return loadingSlow;
+    },
+    loadFailures,
+    offlineFallbacks,
     prefetched,
     pendingCrossfades,
     pendingFadeOuts,
@@ -394,4 +416,41 @@ test('setFrameMode re-computes active layout immediately, setCollectionFilter fi
   const hiddenId = h.controller.hideCurrent();
   expect(hiddenId).toBe(currentId);
   expect(h.slots.incoming).not.toBeNull();
+});
+
+test('manual Right press shows slow-loading indicator after delay, uses faster timeout, and falls back offline across repeated presses', () => {
+  const starter1 = makeEntry('starter1', { localSource: 1 });
+  const starter2 = makeEntry('starter2', { localSource: 2 });
+  const h = createHarness(
+    [makeEntry('net1'), makeEntry('net2'), makeEntry('net3'), makeEntry('net4')],
+    { manualLoadTimeoutMs: 12_000, loadingNoticeDelayMs: 350, maxFailures: 5 },
+    { starterEntries: [starter1, starter2] }
+  );
+  h.controller.start();
+  h.controller.onDisplay(h.slots.current!.requestId);
+  // Multi-slide prefetch should warm up to 3 upcoming remote works.
+  expect(h.prefetched.length).toBeGreaterThanOrEqual(2);
+
+  // Press Right to load a remote work: loadingSlow stays false initially, then turns true after 350ms.
+  h.controller.next();
+  expect(h.loadingSlow).toBe(false);
+  h.clock.advance(350);
+  expect(h.loadingSlow).toBe(true);
+
+  // Stalling to manualLoadTimeoutMs (12s, not 60s) times out without fading current to black first.
+  h.clock.advance(11_650);
+  expect(h.slots.current).not.toBeNull();
+  expect(h.loadFailures).toHaveLength(1);
+  expect(h.loadFailures[0].reason).toBe('timeout');
+  expect(h.loadFailures[0].manual).toBe(true);
+
+  // User presses Right again while offline -> failures must NOT reset to 0, so a 2nd failure triggers offline fallback!
+  h.controller.next();
+  h.controller.onError(h.slots.incoming!.requestId, 'offline');
+  expect(h.offlineFallbacks.length).toBe(1);
+  expect(h.loadingSlow).toBe(false);
+  expect(h.slots.incoming?.entry.localSource).toBeDefined();
+  h.controller.onDisplay(h.slots.incoming!.requestId);
+  h.flushCrossfade(true);
+  expect(h.slots.current?.entry.localSource).toBeDefined();
 });

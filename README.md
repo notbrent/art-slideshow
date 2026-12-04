@@ -48,7 +48,7 @@ EXPO_PUBLIC_INTERVAL_SECONDS=15 bun run tvos
 ## Commands
 
 ```sh
-# Run all unit tests (36 tests)
+# Run all unit tests (39 tests)
 bun test
 
 # Typecheck
@@ -120,7 +120,7 @@ A static image wears an OLED panel unevenly. The app reduces this risk and does 
 
 - Each image is visible for one interval (default 5 minutes). When the next image is slow to load, a 10-second OLED grace deadline fades the current image to pure black so no artwork overstays. Play/Pause holds are capped at 30 minutes.
 - Default framing uses **Ambient Glow** (a low-luminance blurred color wash blended over pure OLED black), with **Obsidian Mat**, dark gallery walls, and **Full Screen** pure black also available; evening hours (20:00–06:59) apply a soft dark scrim.
-- Every artwork scales subtly between 98.5% and 100% and applies an imperceptible ±0.5% OLED pixel shift around visual center so edges do not sit on identical subpixel rows across slides.
+- Every artwork scales subtly between 98.5% and 100%, applies a ±0.5% per-slide center variation, and runs continuous Samsung OLED-style **pixel-shift orbiting**—imperceptibly gliding the entire framed stage along a 25-point clockwise 5×5 orbit (±6pt / ±12px on 4K) every 90 seconds during playback and every 60 seconds while Held, with overscan backdrops so edges never show black gaps.
 - The launch screen is black, there is no standing UI on screen (**Auto Title** can be disabled completely or fades out after 6 seconds, and the Liquid Glass panel fades completely to 0%), and a session ends after 4 hours.
 
 Also do these on the TV and the Apple TV:

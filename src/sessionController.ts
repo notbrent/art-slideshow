@@ -38,10 +38,22 @@ export type SessionConfig = {
   /** Maximum time `current` may remain visible while waiting for `incoming` to load before fading to black. */
   crossfadeLoadGraceMs: number;
   loadTimeoutMs: number;
+  /** Shorter load timeout for user-initiated Right/Left presses so a stalled network fails over quickly. */
+  manualLoadTimeoutMs?: number;
+  /** Delay before showing a subtle loading indicator during a manual Right/Left fetch. */
+  loadingNoticeDelayMs?: number;
   retryDelayMs: number;
   maxFailures: number;
   /** Maximum OLED-safe duration a user-initiated Play/Pause hold may last before resuming automatically. */
   maxHoldMs: number;
+};
+
+export type LoadFailureInfo = {
+  entry: CatalogueEntry;
+  reason: 'error' | 'timeout';
+  message?: string;
+  failures: number;
+  manual: boolean;
 };
 
 export type TimerHandle = ReturnType<typeof setTimeout>;
@@ -51,6 +63,12 @@ export type SessionEffects = {
   onEndedChange: (ended: boolean) => void;
   onHoldChange?: (held: boolean) => void;
   onArtworkDisplayed?: (entry: CatalogueEntry) => void;
+  /** Fires `true` when a manual slide change is noticeably waiting on the network, `false` once resolved. */
+  onLoadingSlowChange?: (loading: boolean) => void;
+  /** Fires when an artwork fails to load or times out (for telemetry / diagnostics). */
+  onLoadFailure?: (info: LoadFailureInfo) => void;
+  /** Fires when consecutive network failures fall back to cached or bundled local artworks. */
+  onOfflineFallback?: (entry: CatalogueEntry) => void;
   setKeepAwake: (active: boolean) => void;
   /** Fade `current` slot from 0 -> 1 (initial slide or after black). */
   fadeCurrentIn: () => void;
@@ -115,11 +133,14 @@ export class SessionController {
   private historyIndex = -1;
   private pendingHistoryAppend = false;
   private pendingManualTransition = false;
+  private loadingSlow = false;
+  private offlineFallbackNotified = false;
   private cachedFallbacks: CuratedItem[] = [];
   private fallbackCursor = 0;
 
   private stepTimer: TimerHandle | undefined;
   private graceTimer: TimerHandle | undefined;
+  private loadingNoticeTimer: TimerHandle | undefined;
   private watchdogTimer: TimerHandle | undefined;
   private holdTimer: TimerHandle | undefined;
   private sessionTimer: TimerHandle | undefined;
@@ -192,6 +213,8 @@ export class SessionController {
     this.fadeId += 1;
     const currentSession = this.sessionId;
     this.failures = 0;
+    this.offlineFallbackNotified = false;
+    this.setLoadingSlow(false);
     this.setHeld(false);
     this.current = null;
     this.incoming = null;
@@ -225,6 +248,7 @@ export class SessionController {
     const endedSession = this.sessionId;
     const activeFade = this.fadeId;
     this.state = 'idle';
+    this.setLoadingSlow(false);
     this.setHeld(false);
     this.incoming = null;
     this.emitSlots();
@@ -259,7 +283,11 @@ export class SessionController {
     // Initial load into `current` (from black)
     if (this.state === 'loading' && this.current?.requestId === reqId && !this.incoming) {
       this.clearStepTimers();
+      this.setLoadingSlow(false);
       this.failures = 0;
+      if (!this.current.entry.localSource) {
+        this.offlineFallbackNotified = false;
+      }
       this.pendingHistoryAppend = false;
       this.pendingManualTransition = false;
       this.state = 'showing';
@@ -274,7 +302,11 @@ export class SessionController {
     // Staged load into `incoming` while `current` is visible -> smooth crossfade!
     if (this.incoming?.requestId === reqId && (this.state === 'loading' || this.state === 'showing')) {
       this.clearStepTimers();
+      this.setLoadingSlow(false);
       this.failures = 0;
+      if (!this.incoming.entry.localSource) {
+        this.offlineFallbackNotified = false;
+      }
       this.pendingHistoryAppend = false;
       this.recordCached(this.incoming.entry, this.incoming.roomTitle);
       this.fx.onArtworkDisplayed?.(this.incoming.entry);
@@ -301,12 +333,12 @@ export class SessionController {
     }
   }
 
-  onError(reqId: number): void {
+  onError(reqId: number, message?: string): void {
     if (this.state === 'idle' || this.state === 'paused') return;
     const isCurrentReq = !this.incoming && this.current?.requestId === reqId && this.state === 'loading';
     const isIncomingReq = this.incoming?.requestId === reqId;
     if (!isCurrentReq && !isIncomingReq) return;
-    this.handleLoadFailure(this.sessionId, reqId);
+    this.handleLoadFailure(this.sessionId, reqId, 'error', message);
   }
 
   /** Advance to the next artwork (Right button / swipe or automatic timer). */
@@ -315,7 +347,6 @@ export class SessionController {
     const currentSession = this.sessionId;
     this.setHeld(false);
     this.clearStepTimers();
-    this.failures = 0;
 
     // If a crossfade is already in progress, commit the fading-in artwork to `current`
     // immediately so rapid Right presses advance forward instead of snapping back to the older painting.
@@ -325,12 +356,12 @@ export class SessionController {
     // If browsing history, step forward in history; otherwise pull next curated work.
     if (this.historyIndex < this.history.length - 1) {
       this.historyIndex += 1;
-      this.loadItem(currentSession, this.history[this.historyIndex], /* recordHistory */ false);
+      this.loadItem(currentSession, this.history[this.historyIndex], /* recordHistory */ false, manual);
       return;
     }
     const item = this.nextItem();
     if (item) {
-      this.loadItem(currentSession, item, /* recordHistory */ true);
+      this.loadItem(currentSession, item, /* recordHistory */ true, manual);
     }
   }
 
@@ -343,7 +374,6 @@ export class SessionController {
     const currentSession = this.sessionId;
     this.setHeld(false);
     this.clearStepTimers();
-    this.failures = 0;
     this.pendingManualTransition = true;
     // If the latest entry was appended by an unloaded Right press, drop that ghost entry first.
     if (this.pendingHistoryAppend && this.historyIndex === this.history.length - 1) {
@@ -353,6 +383,7 @@ export class SessionController {
       if (this.historyIndex <= 0) {
         if (this.incoming) {
           this.incoming = null;
+          this.setLoadingSlow(false);
           this.state = this.current ? 'showing' : 'idle';
           this.emitSlots();
           this.fx.snapOpacities(Boolean(this.current));
@@ -364,7 +395,7 @@ export class SessionController {
       }
     }
     this.historyIndex -= 1;
-    this.loadItem(currentSession, this.history[this.historyIndex], /* recordHistory */ false);
+    this.loadItem(currentSession, this.history[this.historyIndex], /* recordHistory */ false, /* manual */ true);
     return true;
   }
 
@@ -465,6 +496,7 @@ export class SessionController {
       this.sessionId += 1;
       this.fadeId += 1;
       this.state = 'paused';
+      this.setLoadingSlow(false);
       this.setHeld(false);
       this.current = null;
       this.incoming = null;
@@ -502,8 +534,15 @@ export class SessionController {
     this.sessionId += 1;
     this.fadeId += 1;
     this.state = 'idle';
+    this.setLoadingSlow(false);
     this.setHeld(false);
     this.fx.setKeepAwake(false);
+  }
+
+  private setLoadingSlow(value: boolean): void {
+    if (this.loadingSlow === value) return;
+    this.loadingSlow = value;
+    this.fx.onLoadingSlowChange?.(value);
   }
 
   private setHeld(value: boolean): void {
@@ -542,9 +581,11 @@ export class SessionController {
   }
 
   private prefetchUpcoming(): void {
-    const upcoming = this.curator.peek();
-    if (upcoming && !upcoming.entry.localSource) {
-      this.fx.prefetch(upcoming.entry.url);
+    const upcoming = this.curator.peekMany(3);
+    for (const item of upcoming) {
+      if (!item.entry.localSource) {
+        this.fx.prefetch(item.entry.url);
+      }
     }
   }
 
@@ -609,7 +650,12 @@ export class SessionController {
     this.fx.snapOpacities(true);
   }
 
-  private loadItem(currentSession: number, item: CuratedItem, recordHistory: boolean): void {
+  private loadItem(
+    currentSession: number,
+    item: CuratedItem,
+    recordHistory: boolean,
+    manual = false
+  ): void {
     if (this.sessionId !== currentSession) return;
     this.clearStepTimers();
     this.fadeId += 1;
@@ -657,19 +703,38 @@ export class SessionController {
       this.emitSlots();
       this.fx.snapOpacities(true);
 
-      // OLED safety grace deadline: if `incoming` is slow, fade `current` to black so it never overstays.
-      this.graceTimer = this.fx.setTimeout(() => {
-        if (this.sessionId === currentSession && this.incoming?.requestId === reqId && this.current) {
-          this.fadeCurrentToBlackDuringLoad(currentSession, reqId);
-        }
-      }, this.config.crossfadeLoadGraceMs);
+      // OLED safety grace deadline applies to automatic interval transitions (where `current` has already
+      // been shown for a full interval). Manual presses use the shorter `manualLoadTimeoutMs` to fail over
+      // cleanly to another artwork without stranding the user on a black screen.
+      if (!manual) {
+        this.graceTimer = this.fx.setTimeout(() => {
+          if (this.sessionId === currentSession && this.incoming?.requestId === reqId && this.current) {
+            this.fadeCurrentToBlackDuringLoad(currentSession, reqId);
+          }
+        }, this.config.crossfadeLoadGraceMs);
+      }
     }
+
+    if (manual && !item.entry.localSource) {
+      const noticeDelay = this.config.loadingNoticeDelayMs ?? 350;
+      this.loadingNoticeTimer = this.fx.setTimeout(() => {
+        if (this.sessionId === currentSession && this.state === 'loading' && this.requestId === reqId) {
+          this.setLoadingSlow(true);
+        }
+      }, noticeDelay);
+    } else {
+      this.setLoadingSlow(false);
+    }
+
+    const timeoutMs = manual
+      ? (this.config.manualLoadTimeoutMs ?? Math.min(12_000, this.config.loadTimeoutMs))
+      : this.config.loadTimeoutMs;
 
     this.stepTimer = this.fx.setTimeout(() => {
       if (this.sessionId === currentSession && this.state === 'loading' && this.requestId === reqId) {
-        this.handleLoadFailure(currentSession, reqId);
+        this.handleLoadFailure(currentSession, reqId, 'timeout');
       }
-    }, this.config.loadTimeoutMs);
+    }, timeoutMs);
   }
 
   private fadeCurrentToBlackDuringLoad(currentSession: number, reqId: number): void {
@@ -719,10 +784,17 @@ export class SessionController {
     this.fx.runCrossfade(() => finish(), durationMs);
   }
 
-  private handleLoadFailure(currentSession: number, reqId: number): void {
+  private handleLoadFailure(
+    currentSession: number,
+    reqId: number,
+    reason: 'error' | 'timeout',
+    message?: string
+  ): void {
     if (this.sessionId !== currentSession || this.requestId !== reqId) return;
     this.clearStepTimers();
-    const failedId = this.incoming?.entry.id ?? this.current?.entry.id;
+    const failedEntry = this.incoming?.entry ?? this.current?.entry;
+    const failedId = failedEntry?.id;
+    const wasManual = this.pendingManualTransition;
 
     // Clear the failed slot immediately so it cannot emit late events during backoff.
     if (this.incoming?.requestId === reqId) {
@@ -734,40 +806,58 @@ export class SessionController {
     this.emitSlots();
 
     this.failures += 1;
+    if (failedEntry) {
+      this.fx.onLoadFailure?.({
+        entry: failedEntry,
+        reason,
+        message,
+        failures: this.failures,
+        manual: wasManual,
+      });
+    }
 
     // Before giving up on a brief Wi-Fi hiccup, smoothly fall back to a cached or bundled starter work.
     if (this.failures >= 2) {
       const fallback = this.nextOfflineFallback(this.current?.entry.id ?? failedId);
       if (fallback && this.failures < this.config.maxFailures) {
-        this.loadItem(currentSession, fallback, /* recordHistory */ false);
+        this.setLoadingSlow(false);
+        if (!this.offlineFallbackNotified) {
+          this.offlineFallbackNotified = true;
+          this.fx.onOfflineFallback?.(fallback.entry);
+        }
+        this.loadItem(currentSession, fallback, /* recordHistory */ false, wasManual);
         return;
       }
     }
 
     if (this.failures >= this.config.maxFailures) {
+      this.setLoadingSlow(false);
       this.end();
       return;
     }
 
     this.state = 'retrying';
+    const retryMs = wasManual ? Math.min(300, this.config.retryDelayMs) : this.config.retryDelayMs * this.failures;
     this.stepTimer = this.fx.setTimeout(() => {
       if (this.sessionId === currentSession && this.state === 'retrying') {
         const item = this.nextItem();
         if (item) {
-          this.loadItem(currentSession, item, /* recordHistory */ true);
+          this.loadItem(currentSession, item, /* recordHistory */ true, wasManual);
         } else {
           this.end();
         }
       }
-    }, this.config.retryDelayMs * this.failures);
+    }, retryMs);
   }
 
   private clearStepTimers(): void {
     this.fx.clearTimeout(this.stepTimer);
     this.fx.clearTimeout(this.graceTimer);
+    this.fx.clearTimeout(this.loadingNoticeTimer);
     this.fx.clearTimeout(this.watchdogTimer);
     this.stepTimer = undefined;
     this.graceTimer = undefined;
+    this.loadingNoticeTimer = undefined;
     this.watchdogTimer = undefined;
   }
 

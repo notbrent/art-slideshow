@@ -293,12 +293,18 @@ export class GalleryCurator {
   }
 
   peek(): CuratedItem | undefined {
-    this.ensureQueue();
+    this.ensureQueue(2);
     return this.queue[0];
   }
 
+  /** Returns up to `count` upcoming artworks without consuming them (for multi-slide disk prefetch). */
+  peekMany(count: number): readonly CuratedItem[] {
+    this.ensureQueue(Math.max(2, count));
+    return this.queue.slice(0, count);
+  }
+
   takeNext(): CuratedItem | undefined {
-    this.ensureQueue();
+    this.ensureQueue(2);
     const item = this.queue.shift();
     if (item) {
       this.seenIds.add(item.entry.id);
@@ -306,9 +312,14 @@ export class GalleryCurator {
     return item;
   }
 
-  private ensureQueue(): void {
-    if (this.queue.length >= 2) return;
-    this.enqueueNextRoom();
+  private ensureQueue(minLength = 2): void {
+    let attempts = 0;
+    while (this.queue.length < minLength && attempts < 4) {
+      const before = this.queue.length;
+      this.enqueueNextRoom();
+      if (this.queue.length === before) break;
+      attempts += 1;
+    }
   }
 
   private availablePool(): CatalogueEntry[] {

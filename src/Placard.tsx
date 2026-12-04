@@ -8,6 +8,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  TVFocusGuideView,
   useWindowDimensions,
   View,
   type StyleProp,
@@ -462,100 +463,105 @@ export function MuseumPlacard({
           {panelLayout === 'deck' ? (
             <View key="panel-deck" style={[styles.deckStack, { width: deckWidth }]}>
               {/* Upper Liquid Glass Artwork Card + Inline Circular Quick Actions */}
-              <GlassSurface
-                tintColor="rgba(18, 18, 22, 0.18)"
-                style={styles.deckInfoCard}
-              >
-                <View style={styles.deckInfoTextCol}>
-                  <View style={styles.eyebrowRow}>
-                    <Text style={styles.eyebrow}>
-                      {`${roomTitle.toUpperCase()}  ·  CLEVELAND MUSEUM OF ART`}
+              {/* Full-width TVFocusGuideView ensures pressing Up from ANY bottom segment (Frame, Collection, Auto Title) moves focus cleanly into the action buttons above. */}
+              <TVFocusGuideView autoFocus style={styles.deckRowGuide}>
+                <GlassSurface
+                  tintColor="rgba(18, 18, 22, 0.18)"
+                  style={styles.deckInfoCard}
+                >
+                  <View style={styles.deckInfoTextCol}>
+                    <View style={styles.eyebrowRow}>
+                      <Text style={styles.eyebrow}>
+                        {`${roomTitle.toUpperCase()}  ·  CLEVELAND MUSEUM OF ART`}
+                      </Text>
+                      {isFavorite && <Text style={styles.badge}>SAVED</Text>}
+                      {isHeld && <Text style={styles.badge}>HELD</Text>}
+                    </View>
+                    <Text style={styles.deckTitle} numberOfLines={1}>
+                      {entry.title || 'Untitled'}
                     </Text>
-                    {isFavorite && <Text style={styles.badge}>SAVED</Text>}
-                    {isHeld && <Text style={styles.badge}>HELD</Text>}
+                    <Text style={styles.deckMeta} numberOfLines={1}>
+                      {deckMetaLine}
+                    </Text>
                   </View>
-                  <Text style={styles.deckTitle} numberOfLines={1}>
-                    {entry.title || 'Untitled'}
-                  </Text>
-                  <Text style={styles.deckMeta} numberOfLines={1}>
-                    {deckMetaLine}
-                  </Text>
-                </View>
 
-                <View style={styles.deckActionsRow}>
-                  <CircleActionButton
-                    icon={isFavorite ? 'heart.fill' : 'heart'}
-                    active={isFavorite}
-                    focusable={isFull}
-                    onPress={onToggleFavorite}
-                    onFocus={() =>
-                      handleFocus(isFavorite ? 'Remove from Favorites' : 'Save to Favorites')
-                    }
-                  />
-                  <CircleActionButton
-                    icon={isHeld ? 'play.fill' : 'pause.fill'}
-                    active={isHeld}
-                    focusable={isFull}
-                    onPress={onToggleHold}
-                    onFocus={() =>
-                      handleFocus(isHeld ? 'Resume slideshow' : 'Hold artwork for 30 min')
-                    }
-                  />
-                  <CircleActionButton
-                    icon="eye.slash"
-                    focusable={isFull}
-                    onPress={onHideArtwork}
-                    onFocus={() => handleFocus('Hide artwork from gallery')}
-                  />
-                  <CircleActionButton
-                    icon="sidebar.leading"
-                    focusable={isFull}
-                    onPress={onTogglePanelLayout}
-                    onFocus={() => handleFocus('Switch to Wall Sidebar layout')}
-                  />
-                </View>
-              </GlassSurface>
+                  <View style={styles.deckActionsRow}>
+                    <CircleActionButton
+                      icon={isFavorite ? 'heart.fill' : 'heart'}
+                      active={isFavorite}
+                      focusable={isFull}
+                      onPress={onToggleFavorite}
+                      onFocus={() =>
+                        handleFocus(isFavorite ? 'Remove from Favorites' : 'Save to Favorites')
+                      }
+                    />
+                    <CircleActionButton
+                      icon={isHeld ? 'play.fill' : 'pause.fill'}
+                      active={isHeld}
+                      focusable={isFull}
+                      onPress={onToggleHold}
+                      onFocus={() =>
+                        handleFocus(isHeld ? 'Resume slideshow' : 'Hold artwork for 30 min')
+                      }
+                    />
+                    <CircleActionButton
+                      icon="eye.slash"
+                      focusable={isFull}
+                      onPress={onHideArtwork}
+                      onFocus={() => handleFocus('Hide artwork from gallery')}
+                    />
+                    <CircleActionButton
+                      icon="sidebar.leading"
+                      focusable={isFull}
+                      onPress={onTogglePanelLayout}
+                      onFocus={() => handleFocus('Switch to Wall Sidebar layout')}
+                    />
+                  </View>
+                </GlassSurface>
+              </TVFocusGuideView>
 
               {/* Lower Floating Liquid Glass Capsule Settings Dock */}
-              <GlassSurface
-                tintColor="rgba(18, 18, 22, 0.22)"
-                style={styles.deckCapsule}
-              >
-                <DeckSegment
-                  icon="aspectratio"
-                  primary={frameLabel}
-                  secondary="Frame"
-                  width={segFrameWidth}
-                  focusable={isFull}
-                  preferredFocus={isFull}
-                  onPress={onCycleFrame}
-                  onFocus={() => handleFocus('Cycle through 7 museum frames')}
-                />
-                <DeckSegment
-                  icon="square.stack"
-                  primary={collectionLabel}
-                  secondary="Collection"
-                  width={segCollectionWidth}
-                  focusable={isFull}
-                  onPress={onCycleCollection}
-                  onFocus={() => handleFocus('Filter artwork collection')}
-                />
-                <DeckSegment
-                  icon="text.bubble"
-                  primary="Auto Title"
-                  secondary={autoCaption ? 'On' : 'Off'}
-                  width={segCaptionWidth}
-                  focusable={isFull}
-                  onPress={onToggleAutoCaption}
-                  onFocus={() =>
-                    handleFocus(
-                      autoCaption
-                        ? 'Showing brief title on slide change (Select to hide)'
-                        : 'Title hidden on slide change (Select to enable)'
-                    )
-                  }
-                />
-              </GlassSurface>
+              <TVFocusGuideView autoFocus style={styles.deckRowGuide}>
+                <GlassSurface
+                  tintColor="rgba(18, 18, 22, 0.22)"
+                  style={styles.deckCapsule}
+                >
+                  <DeckSegment
+                    icon="aspectratio"
+                    primary={frameLabel}
+                    secondary="Frame"
+                    width={segFrameWidth}
+                    focusable={isFull}
+                    preferredFocus={isFull}
+                    onPress={onCycleFrame}
+                    onFocus={() => handleFocus('Cycle through 7 museum frames')}
+                  />
+                  <DeckSegment
+                    icon="square.stack"
+                    primary={collectionLabel}
+                    secondary="Collection"
+                    width={segCollectionWidth}
+                    focusable={isFull}
+                    onPress={onCycleCollection}
+                    onFocus={() => handleFocus('Filter artwork collection')}
+                  />
+                  <DeckSegment
+                    icon="text.bubble"
+                    primary="Auto Title"
+                    secondary={autoCaption ? 'On' : 'Off'}
+                    width={segCaptionWidth}
+                    focusable={isFull}
+                    onPress={onToggleAutoCaption}
+                    onFocus={() =>
+                      handleFocus(
+                        autoCaption
+                          ? 'Showing brief title on slide change (Select to hide)'
+                          : 'Title hidden on slide change (Select to enable)'
+                      )
+                    }
+                  />
+                </GlassSurface>
+              </TVFocusGuideView>
 
               <View style={styles.deckFootRow}>
                 <Text style={styles.deckFootHint}>{focusHint}</Text>
@@ -774,6 +780,9 @@ const styles = StyleSheet.create({
   },
   deckStack: {
     alignItems: 'stretch',
+  },
+  deckRowGuide: {
+    width: '100%',
   },
   deckInfoCard: {
     flexDirection: 'row',
