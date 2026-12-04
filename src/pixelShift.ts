@@ -3,52 +3,52 @@ export type PixelOffset = {
   y: number;
 };
 
-/** Maximum pixel-shift excursion from center in Apple TV points (±6pt = ±12 physical pixels on 4K). */
-export const PIXEL_SHIFT_RADIUS_PT = 6;
+/** Maximum pixel-shift excursion from center in Apple TV points (±18pt = ±36 physical pixels on 4K). */
+export const PIXEL_SHIFT_RADIUS_PT = 18;
 
 /** Background overscan padding (in pt) so full-screen walls/mats never expose black edge slivers while orbiting. */
-export const PIXEL_SHIFT_OVERSCAN_PT = PIXEL_SHIFT_RADIUS_PT + 6;
+export const PIXEL_SHIFT_OVERSCAN_PT = PIXEL_SHIFT_RADIUS_PT + 10;
 
-/** Interval between subtle orbital steps during normal slideshow playback (90 seconds). */
-export const PIXEL_SHIFT_NORMAL_INTERVAL_MS = 90 * 1000;
+/** Interval between subtle orbital steps during normal slideshow playback (60 seconds). */
+export const PIXEL_SHIFT_NORMAL_INTERVAL_MS = 60 * 1000;
 
-/** Tighter interval while holding on a single artwork (60 seconds — completes all 25 grid positions in 25 min). */
-export const PIXEL_SHIFT_HELD_INTERVAL_MS = 60 * 1000;
+/** Tighter interval while holding / Stay mode (45 seconds — completes all 25 grid positions in ~19 min). */
+export const PIXEL_SHIFT_HELD_INTERVAL_MS = 45 * 1000;
 
-/** Slow, imperceptible glide duration for each 3pt orbital nudge. */
-export const PIXEL_SHIFT_GLIDE_MS = 2500;
+/** Slow, imperceptible glide duration for each 9pt orbital nudge. */
+export const PIXEL_SHIFT_GLIDE_MS = 4000;
 
 /**
- * 25-point clockwise spiral covering every position in the 5×5 grid `[-6, -3, 0, +3, +6]²`
- * exactly once per cycle. Each step moves by at most 3pt (6px on 4K), matching Samsung OLED
- * Pixel Shift / orbiting without jarring jumps.
+ * 25-point clockwise spiral covering every position in the 5×5 grid `[-18, -9, 0, +9, +18]²`
+ * exactly once per cycle. Each step moves by at most 9pt (18px on 4K) over 4 seconds,
+ * wide enough to sweep past frame rails and shadow edges on OLED panels.
  */
 export const PIXEL_SHIFT_ORBIT: readonly PixelOffset[] = [
   { x: 0, y: 0 },
-  { x: 3, y: 0 },
-  { x: 6, y: 0 },
-  { x: 6, y: 3 },
-  { x: 6, y: 6 },
-  { x: 3, y: 6 },
-  { x: 0, y: 6 },
-  { x: -3, y: 6 },
-  { x: -6, y: 6 },
-  { x: -6, y: 3 },
-  { x: -6, y: 0 },
-  { x: -6, y: -3 },
-  { x: -6, y: -6 },
-  { x: -3, y: -6 },
-  { x: 0, y: -6 },
-  { x: 3, y: -6 },
-  { x: 6, y: -6 },
-  { x: 6, y: -3 },
-  { x: 3, y: -3 },
-  { x: 0, y: -3 },
-  { x: -3, y: -3 },
-  { x: -3, y: 0 },
-  { x: -3, y: 3 },
-  { x: 0, y: 3 },
-  { x: 3, y: 3 },
+  { x: 9, y: 0 },
+  { x: 18, y: 0 },
+  { x: 18, y: 9 },
+  { x: 18, y: 18 },
+  { x: 9, y: 18 },
+  { x: 0, y: 18 },
+  { x: -9, y: 18 },
+  { x: -18, y: 18 },
+  { x: -18, y: 9 },
+  { x: -18, y: 0 },
+  { x: -18, y: -9 },
+  { x: -18, y: -18 },
+  { x: -9, y: -18 },
+  { x: 0, y: -18 },
+  { x: 9, y: -18 },
+  { x: 18, y: -18 },
+  { x: 18, y: -9 },
+  { x: 9, y: -9 },
+  { x: 0, y: -9 },
+  { x: -9, y: -9 },
+  { x: -9, y: 0 },
+  { x: -9, y: 9 },
+  { x: 0, y: 9 },
+  { x: 9, y: 9 },
 ];
 
 export function pixelShiftOffsetForStep(step: number): PixelOffset {

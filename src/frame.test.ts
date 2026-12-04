@@ -47,6 +47,9 @@ test('computeArtworkLayout selects distinct layout kinds for every frame family'
   expect(
     computeArtworkLayout({ width: 1920, height: 1080 }, screen, { mode: 'ambient-glow', random: () => 0.5 }).kind
   ).toBe('ambient-glow');
+  expect(
+    computeArtworkLayout({ width: 1920, height: 1080 }, screen, { mode: 'fill-screen', random: () => 0.5 }).kind
+  ).toBe('fill-screen');
 });
 
 test('ambient-glow is default and obsidian-mat keeps artwork tightly centered', () => {
@@ -66,9 +69,9 @@ test('ambient-glow is default and obsidian-mat keeps artwork tightly centered', 
   if (a.kind !== 'mat' || b.kind !== 'mat') return;
   expect(OBSIDIAN_MAT_STYLES.some((s) => s.id === a.style.id)).toBe(true);
   expect(a.placement.left).not.toBe(b.placement.left);
-  // Subtle OLED pixel shift stays within ±12px of visual center on 1920px wide TV
+  // Anti-stacking OLED horizontal variation stays within ±2.5% (±48pt) of visual center on 1920px TV
   const centerA = a.placement.left + a.placement.width / 2;
-  expect(Math.abs(centerA - screen.width / 2)).toBeLessThanOrEqual(12);
+  expect(Math.abs(centerA - screen.width / 2)).toBeLessThanOrEqual(52);
 });
 
 test('all curated museum frame modes select their dedicated textures, materials, and bounds', () => {

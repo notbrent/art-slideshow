@@ -10,7 +10,7 @@ import {
   pixelShiftOffsetForStep,
 } from './pixelShift';
 
-test('pixel shift orbit visits all 25 unique grid positions within radius and moves smoothly by <= 3pt per axis', () => {
+test('pixel shift orbit visits all 25 unique grid positions within radius and moves smoothly by <= 9pt per axis', () => {
   expect(PIXEL_SHIFT_ORBIT).toHaveLength(25);
 
   const unique = new Set<string>();
@@ -21,8 +21,8 @@ test('pixel shift orbit visits all 25 unique grid positions within radius and mo
     unique.add(`${pt.x},${pt.y}`);
 
     const next = PIXEL_SHIFT_ORBIT[(i + 1) % PIXEL_SHIFT_ORBIT.length];
-    expect(Math.abs(next.x - pt.x)).toBeLessThanOrEqual(3);
-    expect(Math.abs(next.y - pt.y)).toBeLessThanOrEqual(3);
+    expect(Math.abs(next.x - pt.x)).toBeLessThanOrEqual(9);
+    expect(Math.abs(next.y - pt.y)).toBeLessThanOrEqual(9);
   }
 
   expect(unique.size).toBe(25);

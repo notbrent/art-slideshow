@@ -56,6 +56,7 @@ import { parseIntervalMs } from './src/session';
 import { SessionController, type DisplaySlots } from './src/sessionController';
 import { STARTER_ENTRIES } from './src/starter';
 import {
+  flushPreferences,
   loadPreferences,
   PANEL_LAYOUT_LABELS,
   recordSeenId,
@@ -156,6 +157,32 @@ function ArtSlideshowApp() {
   const [toast, setToast] = useState<string | null>(null);
   const [loadingSlow, setLoadingSlow] = useState(false);
 
+  const keepAwakeDesiredRef = useRef(false);
+  /**
+   * Forces tvOS `UIApplication.shared.isIdleTimerDisabled = true` even if the OS reset it
+   * during cold-launch scene activation, Control Center, or Siri (working around
+   * `expo-keep-awake` skipping `setActivated(true)` when its tag set is non-empty).
+   */
+  const forceKeepAwake = useCallback(() => {
+    void deactivateKeepAwake(KEEP_AWAKE_TAG)
+      .catch(() => {})
+      .finally(() => {
+        if (keepAwakeDesiredRef.current && AppState.currentState === 'active') {
+          void activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => {});
+        }
+      });
+  }, []);
+
+  // Re-assert tvOS idle-timer suppression every 60s while a session is active.
+  useEffect(() => {
+    if (ended) return;
+    const id = setInterval(() => {
+      if (keepAwakeDesiredRef.current && AppState.currentState === 'active') {
+        forceKeepAwake();
+      }
+    }, 60 * 1000);
+    return () => clearInterval(id);
+  }, [ended, forceKeepAwake]);
   const placardTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const orbitX = useRef(new Animated.Value(0)).current;
@@ -319,8 +346,9 @@ function ArtSlideshowApp() {
           }
         },
         setKeepAwake: (active) => {
+          keepAwakeDesiredRef.current = active;
           if (active) {
-            void activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => {});
+            forceKeepAwake();
           } else {
             void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
           }
@@ -401,12 +429,22 @@ function ArtSlideshowApp() {
     );
   }
 
+  // Only compute initial matching count once (and refresh when Favorites change while viewing Favorites);
+  // filter clicks already update `matchingCount` directly without a redundant 19k-item scan.
   useEffect(() => {
+    const controller = controllerRef.current;
+    if (controller) {
+      setMatchingCount(controller.countMatchingGallery());
+    }
+  }, []);
+
+  useEffect(() => {
+    if (galleryFilters.exhibition !== 'favorites') return;
     const controller = controllerRef.current;
     if (controller) {
       setMatchingCount(controller.countMatchingGallery(galleryFilters));
     }
-  }, [galleryFilters, favoriteIds]);
+  }, [favoriteIds, galleryFilters]);
 
   useEffect(() => {
     const controller = controllerRef.current!;
@@ -416,20 +454,27 @@ function ArtSlideshowApp() {
       controller.start();
     }
     const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'background') {
+        flushPreferences();
+      }
       if (nextState === 'active' && !started) {
         started = true;
         controller.start();
       } else {
         controller.onAppStateChange(nextState);
+        if (nextState === 'active' && keepAwakeDesiredRef.current) {
+          forceKeepAwake();
+        }
       }
     });
     return () => {
       subscription.remove();
+      flushPreferences();
       clearTimeout(placardTimer.current);
       clearTimeout(toastTimer.current);
       controller.dispose();
     };
-  }, []);
+  }, [forceKeepAwake]);
 
   const dismissModal = useCallback(() => {
     if (placardModeRef.current === 'exhibitions') {
@@ -617,10 +662,25 @@ function ArtSlideshowApp() {
   }, []);
 
   useTVEventHandler((event) => {
-    // Ignore key-down events (0) so discrete actions do not fire twice.
-    if (String(event.eventKeyAction) === '0') return;
+    const action = String(event.eventKeyAction);
     const controller = controllerRef.current;
     if (!controller) return;
+
+    // Fire instant-response buttons (no long-press variant) on key-down (`0`) or swipe (`-1`/`undefined`),
+    // ignoring their key-up (`1`). Keep key-up for buttons that also support long-press (`up`, `down`, `select`).
+    const isInstantEvent =
+      event.eventType === 'right' ||
+      event.eventType === 'swipeRight' ||
+      event.eventType === 'left' ||
+      event.eventType === 'swipeLeft' ||
+      event.eventType === 'playPause' ||
+      event.eventType === 'menu';
+
+    if (isInstantEvent) {
+      if (action === '1') return;
+    } else if (action === '0') {
+      return;
+    }
 
     // When either the full Liquid Glass panel or Exhibitions overlay modal is open, let Left/Right/Up/Down
     // move native tvOS focus freely; Back dismisses/returns cleanly.
@@ -710,6 +770,7 @@ function ArtSlideshowApp() {
                 <FramedArtwork
                   shown={slot}
                   eveningScrimOpacity={timeProfile.eveningScrimOpacity}
+                  oledDimmerOpacity={timeProfile.oledDimmerOpacity}
                   onDisplay={(reqId) => controllerRef.current?.onDisplay(reqId)}
                   onError={(reqId, message) => controllerRef.current?.onError(reqId, message)}
                 />

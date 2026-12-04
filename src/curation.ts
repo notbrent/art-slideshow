@@ -21,7 +21,7 @@ export type MuseumFilter = 'all' | MuseumSource;
 export type SubjectFilter = 'all' | Exclude<SubjectTag, 'mythology'>;
 export type OrientationFilter = 'all' | 'landscape' | 'portrait';
 export type MoodFilter = 'all' | MoodTag;
-export type SlidePace = '1m' | '5m' | '15m' | '30m' | 'stay';
+export type SlidePace = '1m' | '3m' | '5m' | '15m' | '30m' | 'stay';
 
 export type GalleryFilters = {
   exhibition: ExhibitionId;
@@ -100,9 +100,10 @@ export const MOOD_FILTER_LABELS: Record<MoodFilter, string> = {
   airy: 'Airy',
 };
 
-export const SLIDE_PACES: readonly SlidePace[] = ['1m', '5m', '15m', '30m', 'stay'];
+export const SLIDE_PACES: readonly SlidePace[] = ['1m', '3m', '5m', '15m', '30m', 'stay'];
 export const SLIDE_PACE_LABELS: Record<SlidePace, string> = {
   '1m': '1 min',
+  '3m': '3 min',
   '5m': '5 min',
   '15m': '15 min',
   '30m': '30 min',
@@ -110,6 +111,7 @@ export const SLIDE_PACE_LABELS: Record<SlidePace, string> = {
 };
 export const SLIDE_PACE_MS: Record<SlidePace, number | null> = {
   '1m': 60 * 1000,
+  '3m': 3 * 60 * 1000,
   '5m': 5 * 60 * 1000,
   '15m': 15 * 60 * 1000,
   '30m': 30 * 60 * 1000,
@@ -303,20 +305,44 @@ export function artworkWeight(entry: CatalogueEntry): number {
 }
 
 /**
- * Picks up to `count` works from `pool` using weighted sampling without replacement,
- * spacing out works that share the exact same title prefix (e.g. multi-plate print series).
+ * Picks up to `count` works from `pool` using precomputed weighted sampling without replacement,
+ * spacing out works with identical title prefixes and alternating aspect ratios so vertical
+ * frame edges don't stack on identical OLED pixel columns across consecutive slides.
  */
-function pickWeighted(pool: readonly CatalogueEntry[], count: number, random: () => number): CatalogueEntry[] {
-  const remaining = [...pool];
+function pickWeighted(
+  pool: readonly CatalogueEntry[],
+  count: number,
+  random: () => number,
+  weightsById?: ReadonlyMap<string, number>
+): CatalogueEntry[] {
+  // Fast path: sample from a bounded random subset when pool is large so menu filter clicks stay <2ms on tvOS Hermes.
+  const sampleLimit = 320;
+  let remaining: CatalogueEntry[];
+  if (pool.length <= sampleLimit) {
+    remaining = [...pool];
+  } else {
+    remaining = [];
+    const stride = pool.length / sampleLimit;
+    const offset = random() * stride;
+    for (let i = 0; i < sampleLimit; i++) {
+      remaining.push(pool[Math.floor(offset + i * stride) % pool.length]);
+    }
+  }
+
   const chosen: CatalogueEntry[] = [];
   const usedTitlePrefixes = new Set<string>();
+  let lastAspectRatio: number | null = null;
 
   while (chosen.length < count && remaining.length > 0) {
     let totalWeight = 0;
     const weights = remaining.map((e) => {
       const prefix = e.title.slice(0, 18).toLowerCase();
       const seriesPenalty = prefix.length >= 8 && usedTitlePrefixes.has(prefix) ? 0.2 : 1;
-      const w = artworkWeight(e) * seriesPenalty;
+      const ratio = e.width / Math.max(1, e.height);
+      const sameAspectPenalty =
+        lastAspectRatio !== null && Math.abs(ratio - lastAspectRatio) < 0.08 ? 0.45 : 1;
+      const baseWeight = weightsById?.get(e.id) ?? artworkWeight(e);
+      const w = baseWeight * seriesPenalty * sameAspectPenalty;
       totalWeight += w;
       return w;
     });
@@ -334,6 +360,7 @@ function pickWeighted(pool: readonly CatalogueEntry[], count: number, random: ()
     const [picked] = remaining.splice(pickIdx, 1);
     chosen.push(picked);
     usedTitlePrefixes.add(picked.title.slice(0, 18).toLowerCase());
+    lastAspectRatio = picked.width / Math.max(1, picked.height);
   }
 
   return chosen;
@@ -420,6 +447,7 @@ export class GalleryCurator {
   private readonly catalogue: readonly CatalogueEntry[];
   private readonly starterEntries: readonly CatalogueEntry[];
   private readonly random: () => number;
+  private readonly weightsById: Map<string, number>;
   private favoriteIds: Set<string>;
   private hiddenIds: Set<string>;
   private seenIds: Set<string>;
@@ -433,6 +461,10 @@ export class GalleryCurator {
     this.catalogue = catalogue;
     this.starterEntries = options.starterEntries ?? [];
     this.random = options.random ?? Math.random;
+    this.weightsById = new Map();
+    for (const entry of catalogue) {
+      this.weightsById.set(entry.id, artworkWeight(entry));
+    }
     this.favoriteIds = new Set(options.favoriteIds ?? []);
     this.hiddenIds = new Set(options.hiddenIds ?? []);
     this.seenIds = new Set(options.seenIds ?? []);
@@ -569,7 +601,7 @@ export class GalleryCurator {
           matchesCollectionFilter(e, this.collectionFilter)
       );
       if (favs.length > 0) {
-        const picked = pickWeighted(favs, Math.min(4, favs.length), this.random);
+        const picked = pickWeighted(favs, Math.min(4, favs.length), this.random, this.weightsById);
         for (const entry of picked) {
           this.queue.push({ entry, roomTitle: 'Your Favorites' });
         }
@@ -605,7 +637,12 @@ export class GalleryCurator {
       this.roomOrder = shuffledOrder(allRooms.length, this.random);
     }
     const chosenRoom = allRooms[this.roomOrder.pop()!];
-    const picked = pickWeighted(chosenRoom.entries, Math.min(ROOM_SIZE, chosenRoom.entries.length), this.random);
+    const picked = pickWeighted(
+      chosenRoom.entries,
+      Math.min(ROOM_SIZE, chosenRoom.entries.length),
+      this.random,
+      this.weightsById
+    );
 
     for (const entry of picked) {
       this.queue.push({ entry, roomTitle: chosenRoom.title });

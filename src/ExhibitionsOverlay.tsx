@@ -332,7 +332,7 @@ export function ExhibitionsOverlay({
               active={filters.pace !== '5m'}
               focusable={visible}
               onPress={onCyclePace}
-              onFocus={() => handleFocus('Slide rotation interval (1m, 5m, 15m, 30m, or Stay w/ Pixel Shift)')}
+              onFocus={() => handleFocus('Slide rotation interval (1m, 3m, 5m, 15m, 30m, or Stay w/ Pixel Shift)')}
             />
           </GlassSurface>
         </TVFocusGuideView>

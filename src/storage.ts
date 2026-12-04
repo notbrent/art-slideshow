@@ -40,11 +40,46 @@ export function loadPreferences(): GalleryPreferences {
   }
 }
 
-export function savePreferences(prefs: GalleryPreferences): void {
+let pendingPrefs: GalleryPreferences | null = null;
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+
+function writePreferencesNow(prefs: GalleryPreferences): void {
   try {
     const file = new File(Paths.cache, STATE_FILENAME);
     file.write(JSON.stringify(prefs));
   } catch {
     // Cache writes are best-effort on tvOS.
+  }
+}
+
+/**
+ * Debounced cache persistence so menu button clicks never stall the JS thread
+ * with synchronous JSON serialization + filesystem I/O.
+ */
+export function savePreferences(prefs: GalleryPreferences): void {
+  pendingPrefs = prefs;
+  if (saveTimer !== undefined) {
+    clearTimeout(saveTimer);
+  }
+  saveTimer = setTimeout(() => {
+    saveTimer = undefined;
+    if (pendingPrefs) {
+      const toWrite = pendingPrefs;
+      pendingPrefs = null;
+      writePreferencesNow(toWrite);
+    }
+  }, 250);
+}
+
+/** Immediately flushes any pending debounced preference write (e.g. on app backgrounding). */
+export function flushPreferences(): void {
+  if (saveTimer !== undefined) {
+    clearTimeout(saveTimer);
+    saveTimer = undefined;
+  }
+  if (pendingPrefs) {
+    const toWrite = pendingPrefs;
+    pendingPrefs = null;
+    writePreferencesNow(toWrite);
   }
 }

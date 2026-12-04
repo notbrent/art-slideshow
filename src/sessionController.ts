@@ -703,7 +703,7 @@ export class SessionController {
         random: this.fx.random,
       }
     );
-    if (layout.kind !== 'full-bleed') {
+    if (layout.kind !== 'full-bleed' && layout.kind !== 'fill-screen') {
       this.lastFrameStyleId = layout.style.id;
     }
     return layout;

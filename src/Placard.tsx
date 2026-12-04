@@ -395,6 +395,7 @@ export function MuseumPlacard({
   const isExhibitions = mode === 'exhibitions';
   const isModalOpen = isFull || isExhibitions;
   const captionOpacity = useRef(new Animated.Value(0)).current;
+  const modalOpacity = useRef(new Animated.Value(0)).current;
   const [focusHint, setFocusHint] = useState('Cycle museum frame style');
 
   const artist = formatArtist(entry.artist);
@@ -407,6 +408,17 @@ export function MuseumPlacard({
       useNativeDriver: true,
     }).start();
   }, [captionOpacity, isCaption]);
+
+  useEffect(() => {
+    if (isModalOpen) {
+      modalOpacity.setValue(0);
+      Animated.timing(modalOpacity, {
+        toValue: 1,
+        duration: 140,
+        useNativeDriver: true,
+      }).start();
+    }
+  }, [isModalOpen, modalOpacity]);
 
   useEffect(() => {
     if (isFull) {
@@ -476,18 +488,19 @@ export function MuseumPlacard({
 
       <Modal
         transparent
-        animationType="fade"
+        animationType="none"
         visible={isModalOpen}
         onRequestClose={onDismiss}
       >
-        <View
-          style={
+        <Animated.View
+          style={[
             isExhibitions
               ? styles.exhibitionsBackdrop
               : panelLayout === 'sidebar'
                 ? styles.sidebarBackdrop
-                : styles.deckBackdrop
-          }
+                : styles.deckBackdrop,
+            { opacity: modalOpacity },
+          ]}
         >
           <StatusPill message={toastMessage ?? null} />
 
@@ -582,7 +595,7 @@ export function MuseumPlacard({
                     focusable={isFull}
                     preferredFocus={isFull}
                     onPress={onCycleFrame}
-                    onFocus={() => handleFocus('Cycle through 7 museum frames')}
+                    onFocus={() => handleFocus('Cycle through 8 museum frames (incl. 16:9 Fill OLED)')}
                   />
                   <DeckSegment
                     icon="square.stack"
@@ -649,7 +662,7 @@ export function MuseumPlacard({
                     focusable={isFull}
                     preferredFocus={isFull}
                     onPress={onCycleFrame}
-                    onFocus={() => handleFocus('Cycle through 7 museum frames')}
+                    onFocus={() => handleFocus('Cycle through 8 museum frames (incl. 16:9 Fill OLED)')}
                   />
                   <SidebarRow
                     icon="square.stack"
@@ -708,7 +721,7 @@ export function MuseumPlacard({
               </View>
             </GlassSurface>
           )}
-        </View>
+        </Animated.View>
       </Modal>
     </>
   );

@@ -54,7 +54,10 @@ bun test
 # Typecheck
 bun run typecheck
 
-# Rebuild assets/catalogue.json from the museum's data dump
+# Enrich & merge all 4 CC0 museums (Cleveland, NGA, SMK Denmark, The Met) into assets/catalogue.json
+bun tools/catalogue/ingest-museums.ts
+
+# Rebuild Cleveland base records from the museum's data dump
 bun tools/catalogue/build.ts path/to/data.json
 
 # Print catalogue counts without writing
@@ -69,8 +72,9 @@ bunx eas-cli build --platform ios --profile production --auto-submit
 <details>
 <summary><strong>Frame styles & collection filters</strong></summary>
 
-### 7 Museum Frame Styles
-- **Ambient Glow** *(default)* — soft atmospheric blurred color wash derived from the current painting on OLED black
+### 8 Museum Frame Styles
+- **Ambient Glow** *(default)* — soft atmospheric blurred color wash derived from the current painting with softened edges for OLED uniformity
+- **16:9 Fill (OLED)** — edge-to-edge full-screen fill with an imperceptible slow Ken Burns drift (`scale 1.00×–1.06×`), eliminating static vertical pillarbox bars completely
 - **Walnut Floater** — directional American Walnut hardwood floater frame with a recessed black shadow gap on a softly spotlighted plaster wall
 - **White Oak & Linen** — oiled Scandinavian White Oak moulding framing a woven Belgian linen mat with an 8-ply cream beveled core
 - **Brushed Brass** — slim architectural brushed satin brass rail with dark archival or ivory linen mat
@@ -91,23 +95,23 @@ Opening **Exhibitions** from either the Bottom Deck or Wall Sidebar presents a v
   - **Subject** — All, Landscapes, Seascapes, Portraits, Still Life, Cityscapes, Night
   - **Fit** — All, Landscape *(16:9 friendly)*, Portrait
   - **Mood** — All, Dark OLED, Warm, Cool, Airy
-  - **Pace** — 1 min, 5 min, 15 min, 30 min, or **Stay** *(holds indefinitely with 60s Samsung OLED-style pixel orbiting)*
+  - **Pace** — 1 min, 3 min, 5 min, 15 min, 30 min, or **Stay** *(holds indefinitely with 45s Samsung OLED-style pixel orbiting)*
 
 </details>
 
 <details>
 <summary><strong>How a session works & remote controls</strong></summary>
 
-A session starts when the app opens, launching immediately on a bundled CC0 highlight and then flowing through curated thematic rooms (6–7 works per room—e.g. Impressionism, 19th-Century Landscapes, Japanese Woodblocks, Artist Spotlights, and Archive Discovery) with smooth 2.8-second crossfades. Seen history, favorites, hidden works, frame style, collection filter, panel layout, and Auto Title preference are persisted locally in tvOS `Library/Caches`.
+A session starts when the app opens, launching immediately on a bundled CC0 highlight and then flowing through curated thematic rooms (6–7 works per room—e.g. Impressionism, 19th-Century Landscapes, Japanese Woodblocks, Artist Spotlights, and Archive Discovery) with smooth 2.8-second crossfades. Seen history, favorites, hidden works, frame style, exhibition & facet filters (Museum, Subject, Fit, Mood, Slide Pace), panel layout, and Auto Title preference are persisted locally in tvOS `Library/Caches`. Runtime startup, navigation, and image-load telemetry is instrumented via `expo-observe`.
 
 While a session runs, the app sets `UIApplication.isIdleTimerDisabled` (through `expo-keep-awake`) to hold off the tvOS screensaver. During brief network outages, it falls back seamlessly to disk-cached and bundled starter works rather than going black.
 
 | Remote input | Action |
 |---|---|
-| `Right` / `Left` (or swipe) | Next / previous artwork in session history (supports rapid browsing) |
-| `Down` / `Select` | Open the native Liquid Glass museum panel (**Bottom Deck** or **Wall Sidebar**) with **Frame**, **Collection**, **Auto Title**, **Panel**, **Favorite**, **Hold**, and **Hide** controls |
-| `Back` *(while panel is open)* | Dismiss the panel cleanly |
-| `Up` / Long-press `Up` | Cycle forward / backward through the 7 museum frame styles |
+| `Right` / `Left` (or swipe) | Next / previous artwork in session history (prefetches 3 slides ahead; supports rapid browsing) |
+| `Down` / `Select` | Open the native Liquid Glass museum panel (**Bottom Deck** or **Wall Sidebar**) with **Frame**, **Exhibitions**, **Auto Title**, **Panel**, **Favorite**, **Hold**, and **Hide** controls |
+| `Back` *(while panel or Exhibitions is open)* | Step back from Exhibitions to the panel, or dismiss cleanly |
+| `Up` / Long-press `Up` | Crossfade forward / backward through the 7 museum frame styles |
 | `Play/Pause` | Hold current work (auto-resumes after 30 minutes for OLED safety) |
 | Long-press `Select` | Favorite / unfavorite current work |
 | Long-press `Down` | Permanently hide current work and advance |
@@ -122,8 +126,8 @@ A session ends after 4 hours. The screen fades to black and tvOS idle behaviour 
 A static image wears an OLED panel unevenly. The app reduces this risk and does not remove it.
 
 - Each image is visible for one interval (default 5 minutes). When the next image is slow to load, a 10-second OLED grace deadline fades the current image to pure black so no artwork overstays. Play/Pause holds are capped at 30 minutes.
-- Default framing uses **Ambient Glow** (a low-luminance blurred color wash blended over pure OLED black), with **Obsidian Mat**, dark gallery walls, and **Full Screen** pure black also available; evening hours (20:00–06:59) apply a soft dark scrim.
-- Every artwork scales subtly between 98.5% and 100%, applies a ±0.5% per-slide center variation, and runs continuous Samsung OLED-style **pixel-shift orbiting**—imperceptibly gliding the entire framed stage along a 25-point clockwise 5×5 orbit (±6pt / ±12px on 4K) every 90 seconds during playback and every 60 seconds while Held, with overscan backdrops so edges never show black gaps.
+- Default framing uses **Ambient Glow** (a softened blurred color wash with no hard edge border), with **16:9 Fill (OLED)** (zero vertical pillarbox bars + slow Ken Burns drift), **Obsidian Mat**, dark gallery walls, and **Full Screen** also available. A subtle matte **OLED luminance ceiling** (14% daytime / 26% evening) caps peak whites across the entire stage to cut retention and give paintings a matte canvas look.
+- Every framed artwork varies scale (`88%–100%`) and horizontal placement (`±2.5%`), alternates aspect ratios across consecutive slides so vertical frame boundaries don't stack on identical pixel columns, and runs continuous **pixel-shift orbiting**—imperceptibly gliding the entire stage along a 25-point clockwise 5×5 orbit (`±18pt` / `±36px` on 4K) every 60 seconds during playback and every 45 seconds while Held/Stay, with overscan backdrops so edges never show black gaps.
 - The launch screen is black, there is no standing UI on screen (**Auto Title** can be disabled completely or fades out after 6 seconds, and the Liquid Glass panel fades completely to 0%), and a session ends after 4 hours.
 
 Also do these on the TV and the Apple TV:

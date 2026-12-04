@@ -35,6 +35,8 @@ const RAIL_TEXTURES: Record<RailMaterial, { h: number; v: number; edgeHighlight:
 type Props = {
   shown: Shown;
   eveningScrimOpacity?: number;
+  /** Matte OLED brightness ceiling overlay applied across the entire stage (artwork + frame). */
+  oledDimmerOpacity?: number;
   onDisplay: (requestId: number) => void;
   onError: (requestId: number, message?: string) => void;
 };
@@ -46,10 +48,12 @@ type Props = {
  */
 function SafeArtworkImage({
   source,
+  contentFit = 'contain',
   onReady,
   onError,
 }: {
   source: string | number;
+  contentFit?: 'contain' | 'cover';
   onReady: () => void;
   onError: (message?: string) => void;
 }) {
@@ -94,7 +98,7 @@ function SafeArtworkImage({
     <Image
       style={StyleSheet.absoluteFill}
       source={layoutReady ? source : undefined}
-      contentFit="contain"
+      contentFit={contentFit}
       cachePolicy="disk"
       onLayout={handleLayout}
       onLoad={handleLoad}
@@ -122,8 +126,66 @@ function SafeAmbientBlur({ source }: { source: string | number }) {
       cachePolicy="disk"
       pointerEvents="none"
       onLayout={handleLayout}
-      style={[styles.fullTexture, { opacity: 0.58 }]}
+      style={[styles.fullTexture, { opacity: 0.74 }]}
     />
+  );
+}
+
+/**
+ * Edge-to-edge 16:9 Fill with an imperceptible slow Ken Burns drift (`scale 1.0 -> 1.06`)
+ * so zero vertical pillarbox bars or static edges ever exist on an OLED panel.
+ */
+function FillScreenCanvas({
+  source,
+  onReady,
+  onError,
+}: {
+  source: string | number;
+  onReady: () => void;
+  onError: (message?: string) => void;
+}) {
+  const progress = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const anim = Animated.loop(
+      Animated.sequence([
+        Animated.timing(progress, {
+          toValue: 1,
+          duration: 180_000,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(progress, {
+          toValue: 0,
+          duration: 180_000,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    anim.start();
+    return () => anim.stop();
+  }, [progress]);
+
+  const scale = progress.interpolate({ inputRange: [0, 1], outputRange: [1.0, 1.06] });
+  const translateX = progress.interpolate({ inputRange: [0, 1], outputRange: [-14, 14] });
+
+  return (
+    <View style={[StyleSheet.absoluteFill, styles.blackWall]}>
+      <Animated.View
+        style={[
+          styles.overscanBackdrop,
+          { transform: [{ scale }, { translateX }] },
+        ]}
+      >
+        <SafeArtworkImage
+          source={source}
+          contentFit="cover"
+          onReady={onReady}
+          onError={onError}
+        />
+      </Animated.View>
+    </View>
   );
 }
 
@@ -316,6 +378,10 @@ function FramedArtworkLayer({
     <SafeArtworkImage source={source} onReady={onReady} onError={onError} />
   );
 
+  if (layout.kind === 'fill-screen') {
+    return <FillScreenCanvas source={source} onReady={onReady} onError={onError} />;
+  }
+
   if (layout.kind === 'full-bleed') {
     return (
       <View style={StyleSheet.absoluteFill}>
@@ -335,7 +401,7 @@ function FramedArtworkLayer({
             pointerEvents="none"
             style={[
               StyleSheet.absoluteFill,
-              { backgroundColor: `rgba(0, 0, 0, ${0.30 + eveningScrimOpacity * 0.45})` },
+              { backgroundColor: `rgba(0, 0, 0, ${0.18 + eveningScrimOpacity * 0.45})` },
             ]}
           />
           <Image
@@ -350,7 +416,7 @@ function FramedArtworkLayer({
             styles.positioned,
             canvasRect,
             {
-              boxShadow: '0px 30px 80px rgba(0, 0, 0, 0.85), 0px 8px 24px rgba(0, 0, 0, 0.60)',
+              boxShadow: '0px 22px 60px rgba(0, 0, 0, 0.65), 0px 6px 18px rgba(0, 0, 0, 0.44)',
             },
           ]}
         >
@@ -360,8 +426,6 @@ function FramedArtworkLayer({
               styles.clipped,
               {
                 backgroundColor: '#111',
-                borderWidth: 1,
-                borderColor: style.cutLineColor,
               },
             ]}
           >
@@ -579,7 +643,13 @@ type LayerEntry = {
  * Renders an artwork with tactile, museum-authentic framing and smoothly crossfades
  * whenever the user switches frame styles on the currently displayed piece.
  */
-export function FramedArtwork({ shown, eveningScrimOpacity = 0, onDisplay, onError }: Props) {
+export function FramedArtwork({
+  shown,
+  eveningScrimOpacity = 0,
+  oledDimmerOpacity = 0,
+  onDisplay,
+  onError,
+}: Props) {
   const { entry, layout, requestId } = shown;
   const source = entry.localSource ?? entry.url;
 
@@ -700,6 +770,18 @@ export function FramedArtwork({ shown, eveningScrimOpacity = 0, onDisplay, onErr
           />
         </Animated.View>
       ))}
+      {oledDimmerOpacity > 0 && (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.overscanBackdrop,
+            {
+              backgroundColor: `rgba(0, 0, 0, ${oledDimmerOpacity})`,
+              zIndex: 10,
+            },
+          ]}
+        />
+      )}
     </View>
   );
 }

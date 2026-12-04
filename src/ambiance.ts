@@ -5,11 +5,14 @@ export type TimeOfDayProfile = {
   defaultFrameMode: FrameMode;
   /** Subtle ambient scrim over the frame/mat in evening hours to soften room glare on OLED. */
   eveningScrimOpacity: number;
+  /** Matte OLED luminance ceiling scrim applied over the full artwork stage to cap peak whites & cut retention. */
+  oledDimmerOpacity: number;
 };
 
 /**
  * Derives ambient presentation defaults from the local wall clock (Apple TV has no ambient light sensor).
- * Evening (20:00–06:59) adds a gentle dark veil over the mat; daytime stays crisp.
+ * Applies a subtle matte gallery luminance ceiling in daytime (14%) and a deeper evening veil (26%)
+ * so paintings look like matte canvas rather than glowing displays while cutting OLED retention.
  */
 export function getTimeOfDayProfile(hour: number): TimeOfDayProfile {
   const isEvening = hour >= 20 || hour < 7;
@@ -17,6 +20,7 @@ export function getTimeOfDayProfile(hour: number): TimeOfDayProfile {
     isEvening,
     defaultFrameMode: 'ambient-glow',
     eveningScrimOpacity: isEvening ? 0.14 : 0,
+    oledDimmerOpacity: isEvening ? 0.26 : 0.14,
   };
 }
 

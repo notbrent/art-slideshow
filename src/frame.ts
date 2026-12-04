@@ -3,6 +3,7 @@ import { MAX_CENTER_JITTER, MIN_PLACEMENT_SCALE, placement, type Placement } fro
 
 export type FrameMode =
   | 'ambient-glow'
+  | 'fill-screen'
   | 'walnut-floater'
   | 'oak-linen'
   | 'brushed-brass'
@@ -12,6 +13,7 @@ export type FrameMode =
 
 export const FRAME_MODES: readonly FrameMode[] = [
   'ambient-glow',
+  'fill-screen',
   'walnut-floater',
   'oak-linen',
   'brushed-brass',
@@ -22,6 +24,7 @@ export const FRAME_MODES: readonly FrameMode[] = [
 
 export const FRAME_MODE_LABELS: Record<FrameMode, string> = {
   'ambient-glow': 'Ambient Glow',
+  'fill-screen': '16:9 Fill (OLED)',
   'walnut-floater': 'Walnut Floater',
   'oak-linen': 'White Oak & Linen',
   'brushed-brass': 'Brushed Brass',
@@ -308,7 +311,7 @@ export const SALON_WALL_STYLES: readonly MatStyle[] = [
   },
 ];
 
-/** Soft atmospheric ambient wash derived from the artwork's own palette on OLED black. */
+/** Soft atmospheric ambient wash derived from the artwork's own palette (softened edges for OLED uniformity). */
 export const AMBIENT_GLOW_STYLES: readonly MatStyle[] = [
   {
     id: 'ambient-color-wash',
@@ -316,13 +319,13 @@ export const AMBIENT_GLOW_STYLES: readonly MatStyle[] = [
     matColor: '#000000',
     surfaceKind: 'paper',
     grainOpacity: 0,
-    vignetteOpacity: 0.85,
-    cutLineColor: 'rgba(255, 255, 255, 0.14)',
+    vignetteOpacity: 0.56,
+    cutLineColor: 'transparent',
     recessDepth: 'subtle',
   },
 ];
 
-const MODE_STYLE_POOLS: Record<Exclude<FrameMode, 'full-bleed'>, readonly MatStyle[]> = {
+const MODE_STYLE_POOLS: Record<Exclude<FrameMode, 'full-bleed' | 'fill-screen'>, readonly MatStyle[]> = {
   'ambient-glow': AMBIENT_GLOW_STYLES,
   'walnut-floater': WALNUT_FLOATER_STYLES,
   'oak-linen': OAK_LINEN_STYLES,
@@ -338,6 +341,7 @@ export const FULL_SCREEN_FILL_THRESHOLD = 0.94;
 
 export type ArtworkLayout =
   | { kind: 'full-bleed'; placement: Placement }
+  | { kind: 'fill-screen' }
   | {
       kind: 'mat';
       placement: Placement;
@@ -383,7 +387,7 @@ export function pickFrameStyle(
   previousId?: string,
   random: () => number = Math.random
 ): MatStyle {
-  const source = mode === 'full-bleed' ? OBSIDIAN_MAT_STYLES : MODE_STYLE_POOLS[mode];
+  const source = mode === 'full-bleed' || mode === 'fill-screen' ? OBSIDIAN_MAT_STYLES : MODE_STYLE_POOLS[mode];
   const candidates = previousId ? source.filter((s) => s.id !== previousId) : source;
   const pool = candidates.length > 0 ? candidates : source;
   const index = Math.min(pool.length - 1, Math.floor(random() * pool.length));
@@ -432,6 +436,12 @@ export function computeArtworkLayout(
     return {
       kind: 'full-bleed',
       placement: placement(image, screen, random),
+    };
+  }
+
+  if (mode === 'fill-screen') {
+    return {
+      kind: 'fill-screen',
     };
   }
 
