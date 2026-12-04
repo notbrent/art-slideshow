@@ -14,9 +14,15 @@ import {
 import catalogueJson from './assets/catalogue.json';
 import { getTimeOfDayProfile } from './src/ambiance';
 import { filterCatalogue, type CatalogueEntry } from './src/catalogue';
-import { FRAME_MODE_LABELS, nextFrameMode, type FrameMode } from './src/frame';
+import {
+  FRAME_MODES,
+  FRAME_MODE_LABELS,
+  nextFrameMode,
+  previousFrameMode,
+  type FrameMode,
+} from './src/frame';
 import { FramedArtwork } from './src/FramedArtwork';
-import { MuseumPlacard, StatusPill } from './src/Placard';
+import { MuseumPlacard, StatusPill, type PlacardMode } from './src/Placard';
 import { parseIntervalMs } from './src/session';
 import { SessionController, type DisplaySlots } from './src/sessionController';
 import { STARTER_ENTRIES } from './src/starter';
@@ -35,6 +41,7 @@ const INTERVAL_MS = parseIntervalMs(process.env.EXPO_PUBLIC_INTERVAL_SECONDS, 30
 const SESSION_MS = 4 * 60 * 60 * 1000;
 const FADE_MS = 1500;
 const CROSSFADE_MS = 2800;
+const MANUAL_CROSSFADE_MS = 420;
 /** Max time the current work waits for a staged successor before fading to black (OLED safety). */
 const CROSSFADE_LOAD_GRACE_MS = 10 * 1000;
 /** An image that is not on screen this long after it was requested counts as a failure. */
@@ -43,6 +50,7 @@ const RETRY_DELAY_MS = 5 * 1000;
 const MAX_FAILURES = 5;
 /** Hard OLED safety cap for Play/Pause hold before auto-resuming rotation. */
 const MAX_HOLD_MS = 30 * 60 * 1000;
+const CAPTION_DURATION_MS = 6 * 1000;
 const PLACARD_DURATION_MS = 12 * 1000;
 const TOAST_DURATION_MS = 3000;
 const KEEP_AWAKE_TAG = 'session';
@@ -59,11 +67,11 @@ Image.configureCache({
  * Apple TV OLED gallery display.
  *
  * Shows curated thematic rooms of high-resolution CC0 museum art with smooth crossfades,
- * dark-gallery framing, and zero standing UI. Remote controls:
- * - Right / Left (or swipe): next / previous work
- * - Select: toggle on-demand museum placard (or restart after session end)
+ * 9 museum framing modes, and brief auto-fading artwork captions (zero standing UI). Remote controls:
+ * - Right / Left (or swipe): next / previous work (unlimited rapid browsing)
+ * - Select: toggle full museum placard (or restart after session end)
  * - Play/Pause: hold current artwork (auto-resumes after 30 min for OLED safety)
- * - Up: cycle frame mode (Dark Gallery / Floating Frame / Minimal Black / Daytime Mat)
+ * - Up / Long-press Up: cycle forward / backward through 9 frame styles
  * - Down (or long-press Select): favorite current work
  * - Long-press Down: hide current work
  */
@@ -86,8 +94,11 @@ export default function App() {
 
   const [ended, setEnded] = useState(false);
   const [held, setHeld] = useState(false);
+  const [frameMode, setFrameModeState] = useState<FrameMode>(initialMode);
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() => prefsRef.current!.favoriteIds);
-  const [placardVisible, setPlacardVisible] = useState(false);
+  const [placardMode, setPlacardMode] = useState<PlacardMode>('hidden');
+  const placardModeRef = useRef<PlacardMode>('hidden');
+  placardModeRef.current = placardMode;
   const [placardJitterX, setPlacardJitterX] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -114,14 +125,20 @@ export default function App() {
 
   const hidePlacard = useCallback(() => {
     clearTimeout(placardTimer.current);
-    setPlacardVisible(false);
+    placardModeRef.current = 'hidden';
+    setPlacardMode('hidden');
   }, []);
 
-  const showPlacardTemporarily = useCallback(() => {
+  const showPlacard = useCallback((mode: 'caption' | 'full') => {
     clearTimeout(placardTimer.current);
     setPlacardJitterX(Math.round((Math.random() * 2 - 1) * 28));
-    setPlacardVisible(true);
-    placardTimer.current = setTimeout(() => setPlacardVisible(false), PLACARD_DURATION_MS);
+    placardModeRef.current = mode;
+    setPlacardMode(mode);
+    const duration = mode === 'full' ? PLACARD_DURATION_MS : CAPTION_DURATION_MS;
+    placardTimer.current = setTimeout(() => {
+      placardModeRef.current = 'hidden';
+      setPlacardMode('hidden');
+    }, duration);
   }, []);
 
   const controllerRef = useRef<SessionController | null>(null);
@@ -135,6 +152,7 @@ export default function App() {
         sessionMs: SESSION_MS,
         fadeMs: FADE_MS,
         crossfadeMs: CROSSFADE_MS,
+        manualCrossfadeMs: MANUAL_CROSSFADE_MS,
         crossfadeLoadGraceMs: CROSSFADE_LOAD_GRACE_MS,
         loadTimeoutMs: LOAD_TIMEOUT_MS,
         retryDelayMs: RETRY_DELAY_MS,
@@ -159,12 +177,15 @@ export default function App() {
         },
         onHoldChange: setHeld,
         onArtworkDisplayed: (entry) => {
-          if (!prefsRef.current) return;
-          prefsRef.current = {
-            ...prefsRef.current,
-            seenIds: recordSeenId(prefsRef.current.seenIds, entry.id),
-          };
-          savePreferences(prefsRef.current);
+          if (prefsRef.current) {
+            prefsRef.current = {
+              ...prefsRef.current,
+              seenIds: recordSeenId(prefsRef.current.seenIds, entry.id),
+            };
+            savePreferences(prefsRef.current);
+          }
+          // Show a brief museum caption when each piece appears (or keep full placard refreshed if open).
+          showPlacard(placardModeRef.current === 'full' ? 'full' : 'caption');
         },
         setKeepAwake: (active) => {
           if (active) {
@@ -180,7 +201,7 @@ export default function App() {
           op.stopAnimation();
           Animated.timing(op, { toValue: 1, duration: FADE_MS, useNativeDriver: true }).start();
         },
-        runCrossfade: (onComplete) => {
+        runCrossfade: (onComplete, durationMs) => {
           const cur = slotsRef.current.current;
           const inc = slotsRef.current.incoming;
           if (!inc) {
@@ -192,12 +213,12 @@ export default function App() {
           incOp.setValue(0);
 
           const animations: Animated.CompositeAnimation[] = [
-            Animated.timing(incOp, { toValue: 1, duration: CROSSFADE_MS, useNativeDriver: true }),
+            Animated.timing(incOp, { toValue: 1, duration: durationMs, useNativeDriver: true }),
           ];
           if (cur) {
             const curOp = getOpacity(cur.requestId);
             curOp.stopAnimation();
-            animations.push(Animated.timing(curOp, { toValue: 0, duration: CROSSFADE_MS, useNativeDriver: true }));
+            animations.push(Animated.timing(curOp, { toValue: 0, duration: durationMs, useNativeDriver: true }));
           }
           Animated.parallel(animations).start(({ finished }) => onComplete(finished));
         },
@@ -269,7 +290,7 @@ export default function App() {
   }, []);
 
   const toggleFavoriteCurrent = useCallback(() => {
-    const cur = controllerRef.current?.getCurrent();
+    const cur = controllerRef.current?.getDisplayed();
     if (!cur || !prefsRef.current) return;
     const { list, included } = toggleIdInList(prefsRef.current.favoriteIds, cur.entry.id);
     prefsRef.current = { ...prefsRef.current, favoriteIds: list };
@@ -289,15 +310,23 @@ export default function App() {
     showToast('Hidden from gallery');
   }, [hidePlacard, showToast]);
 
-  const cycleFrameMode = useCallback(() => {
-    const controller = controllerRef.current;
-    if (!controller || !prefsRef.current) return;
-    const next = nextFrameMode(controller.getFrameMode());
-    controller.setFrameMode(next);
-    prefsRef.current = { ...prefsRef.current, frameMode: next };
-    savePreferences(prefsRef.current);
-    showToast(`Frame: ${FRAME_MODE_LABELS[next]}`);
-  }, [showToast]);
+  const cycleFrameMode = useCallback(
+    (direction: 'next' | 'previous' = 'next') => {
+      const controller = controllerRef.current;
+      if (!controller || !prefsRef.current) return;
+      const next =
+        direction === 'next'
+          ? nextFrameMode(controller.getFrameMode())
+          : previousFrameMode(controller.getFrameMode());
+      controller.setFrameMode(next);
+      setFrameModeState(next);
+      prefsRef.current = { ...prefsRef.current, frameMode: next };
+      savePreferences(prefsRef.current);
+      const index = FRAME_MODES.indexOf(next) + 1;
+      showToast(`Frame: ${FRAME_MODE_LABELS[next]} (${index}/${FRAME_MODES.length})`);
+    },
+    [showToast]
+  );
 
   const handleSelect = useCallback(() => {
     const controller = controllerRef.current;
@@ -306,12 +335,12 @@ export default function App() {
       controller.restartIfEnded();
       return;
     }
-    if (placardVisible) {
+    if (placardModeRef.current === 'full') {
       hidePlacard();
-    } else if (controller.getCurrent()) {
-      showPlacardTemporarily();
+    } else if (controller.getDisplayed()) {
+      showPlacard('full');
     }
-  }, [hidePlacard, placardVisible, showPlacardTemporarily]);
+  }, [hidePlacard, showPlacard]);
 
   useTVEventHandler((event) => {
     // Ignore key-down events (0) so discrete actions do not fire twice.
@@ -323,14 +352,11 @@ export default function App() {
       case 'right':
       case 'swipeRight':
         controller.next();
-        if (placardVisible) showPlacardTemporarily();
         break;
       case 'left':
       case 'swipeLeft':
         if (!controller.previous()) {
           showToast('Beginning of session');
-        } else if (placardVisible) {
-          showPlacardTemporarily();
         }
         break;
       case 'playPause': {
@@ -340,7 +366,10 @@ export default function App() {
       }
       case 'up':
       case 'swipeUp':
-        cycleFrameMode();
+        cycleFrameMode('next');
+        break;
+      case 'longUp':
+        cycleFrameMode('previous');
         break;
       case 'down':
       case 'longSelect':
@@ -355,7 +384,7 @@ export default function App() {
     }
   });
 
-  const activeEntry = slots.current;
+  const activeEntry = controllerRef.current?.getDisplayed() ?? slots.current;
   const renderedSlots = [slots.current, slots.incoming].filter((s): s is NonNullable<typeof s> => s !== null);
 
   return (
@@ -387,7 +416,8 @@ export default function App() {
         <MuseumPlacard
           entry={activeEntry.entry}
           roomTitle={activeEntry.roomTitle}
-          visible={placardVisible}
+          frameLabel={FRAME_MODE_LABELS[frameMode]}
+          mode={placardMode}
           isFavorite={favoriteIds.includes(activeEntry.entry.id)}
           isHeld={held}
           jitterX={placardJitterX}

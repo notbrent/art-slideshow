@@ -28,6 +28,8 @@ export type SessionConfig = {
   sessionMs: number;
   fadeMs: number;
   crossfadeMs: number;
+  /** Faster crossfade used for manual remote navigation (Right/Left) so rapid clicks feel snappy. */
+  manualCrossfadeMs?: number;
   /** Maximum time `current` may remain visible while waiting for `incoming` to load before fading to black. */
   crossfadeLoadGraceMs: number;
   loadTimeoutMs: number;
@@ -47,8 +49,8 @@ export type SessionEffects = {
   setKeepAwake: (active: boolean) => void;
   /** Fade `current` slot from 0 -> 1 (initial slide or after black). */
   fadeCurrentIn: () => void;
-  /** Crossfade `incoming` (0 -> 1) over `current` (1 -> 0). Calls `onComplete` when done. */
-  runCrossfade: (onComplete: (finished: boolean) => void) => void;
+  /** Crossfade `incoming` (0 -> 1) over `current` (1 -> 0) over `durationMs`. Calls `onComplete` when done. */
+  runCrossfade: (onComplete: (finished: boolean) => void, durationMs: number) => void;
   /** Fade `current` slot from 1 -> 0 to pure black (session end or slow-network OLED safety cutoff). */
   fadeCurrentOut: (onComplete: (finished: boolean) => void) => void;
   /** Immediately reset opacity of slots: `currentVisible` sets current=1 (else 0); incoming always 0. */
@@ -105,6 +107,8 @@ export class SessionController {
 
   private history: CuratedItem[] = [];
   private historyIndex = -1;
+  private pendingHistoryAppend = false;
+  private pendingManualTransition = false;
   private cachedFallbacks: CuratedItem[] = [];
   private fallbackCursor = 0;
 
@@ -150,6 +154,17 @@ export class SessionController {
     return this.current;
   }
 
+  /**
+   * Returns the artwork currently visible (or actively fading in during a crossfade),
+   * so placards and actions like Favorite target the piece the viewer is looking at.
+   */
+  getDisplayed(): Shown | null {
+    if (this.state === 'crossfading' && this.incoming) {
+      return this.incoming;
+    }
+    return this.current;
+  }
+
   restartIfEnded(): void {
     if (this.state === 'idle') {
       this.start();
@@ -165,6 +180,10 @@ export class SessionController {
     this.setHeld(false);
     this.current = null;
     this.incoming = null;
+    this.history = [];
+    this.historyIndex = -1;
+    this.pendingHistoryAppend = false;
+    this.pendingManualTransition = false;
 
     const first = this.nextItem();
     if (!first) {
@@ -226,6 +245,8 @@ export class SessionController {
     if (this.state === 'loading' && this.current?.requestId === reqId && !this.incoming) {
       this.clearStepTimers();
       this.failures = 0;
+      this.pendingHistoryAppend = false;
+      this.pendingManualTransition = false;
       this.state = 'showing';
       this.recordCached(this.current.entry, this.current.roomTitle);
       this.fx.onArtworkDisplayed?.(this.current.entry);
@@ -239,11 +260,13 @@ export class SessionController {
     if (this.incoming?.requestId === reqId && (this.state === 'loading' || this.state === 'showing')) {
       this.clearStepTimers();
       this.failures = 0;
+      this.pendingHistoryAppend = false;
       this.recordCached(this.incoming.entry, this.incoming.roomTitle);
       this.fx.onArtworkDisplayed?.(this.incoming.entry);
 
       if (!this.current) {
         // `current` already faded to black while `incoming` was loading -> promote and fade in cleanly.
+        this.pendingManualTransition = false;
         this.current = this.incoming;
         this.incoming = null;
         this.state = 'showing';
@@ -255,7 +278,11 @@ export class SessionController {
         return;
       }
 
-      this.beginCrossfade(currentSession, reqId);
+      const durationMs = this.pendingManualTransition
+        ? (this.config.manualCrossfadeMs ?? Math.min(450, this.config.crossfadeMs))
+        : this.config.crossfadeMs;
+      this.pendingManualTransition = false;
+      this.beginCrossfade(currentSession, reqId, durationMs);
     }
   }
 
@@ -267,13 +294,18 @@ export class SessionController {
     this.handleLoadFailure(this.sessionId, reqId);
   }
 
-  /** Advance to the next artwork (Right button / swipe). */
-  next(): void {
+  /** Advance to the next artwork (Right button / swipe or automatic timer). */
+  next(manual = true): void {
     if (this.state === 'idle' || this.state === 'paused') return;
     const currentSession = this.sessionId;
     this.setHeld(false);
     this.clearStepTimers();
     this.failures = 0;
+
+    // If a crossfade is already in progress, commit the fading-in artwork to `current`
+    // immediately so rapid Right presses advance forward instead of snapping back to the older painting.
+    this.promoteIncomingIfCrossfading();
+    this.pendingManualTransition = manual;
 
     // If browsing history, step forward in history; otherwise pull next curated work.
     if (this.historyIndex < this.history.length - 1) {
@@ -290,11 +322,32 @@ export class SessionController {
   /** Return to the previous artwork in session history (Left button / swipe). */
   previous(): boolean {
     if (this.state === 'idle' || this.state === 'paused') return false;
+    // Commit any active crossfade before stepping back so Left returns to the immediately preceding painting.
+    this.promoteIncomingIfCrossfading();
     if (this.historyIndex <= 0) return false;
     const currentSession = this.sessionId;
     this.setHeld(false);
     this.clearStepTimers();
     this.failures = 0;
+    this.pendingManualTransition = true;
+    // If the latest entry was appended by an unloaded Right press, drop that ghost entry first.
+    if (this.pendingHistoryAppend && this.historyIndex === this.history.length - 1) {
+      this.history.pop();
+      this.historyIndex = this.history.length - 1;
+      this.pendingHistoryAppend = false;
+      if (this.historyIndex <= 0) {
+        if (this.incoming) {
+          this.incoming = null;
+          this.state = this.current ? 'showing' : 'idle';
+          this.emitSlots();
+          this.fx.snapOpacities(Boolean(this.current));
+          if (this.current) {
+            this.armDisplayTimer(currentSession, this.current.requestId);
+          }
+        }
+        return false;
+      }
+    }
     this.historyIndex -= 1;
     this.loadItem(currentSession, this.history[this.historyIndex], /* recordHistory */ false);
     return true;
@@ -327,7 +380,7 @@ export class SessionController {
       if (this.sessionId === currentSession && this.held) {
         this.setHeld(false);
         if (this.state === 'showing') {
-          this.next();
+          this.next(/* manual */ false);
         }
       }
     }, this.config.maxHoldMs);
@@ -358,14 +411,16 @@ export class SessionController {
 
   /** Permanently hides the current work from future playback and advances to the next artwork. */
   hideCurrent(): string | null {
+    this.promoteIncomingIfCrossfading();
     const target = this.current?.entry.id ?? null;
     if (!target) return null;
     this.curator.hide(target);
     this.history = this.history.filter((h) => h.entry.id !== target);
     this.historyIndex = Math.min(this.historyIndex, this.history.length - 1);
+    this.pendingHistoryAppend = false;
     this.cachedFallbacks = this.cachedFallbacks.filter((c) => c.entry.id !== target);
     if (this.state !== 'idle' && this.state !== 'paused') {
-      this.next();
+      this.next(/* manual */ true);
     }
     return target;
   }
@@ -444,7 +499,7 @@ export class SessionController {
     if (this.held) return;
     this.stepTimer = this.fx.setTimeout(() => {
       if (this.sessionId === currentSession && this.state === 'showing' && this.current?.requestId === reqId && !this.held) {
-        this.next();
+        this.next(/* manual */ false);
       }
     }, this.config.intervalMs);
   }
@@ -505,22 +560,47 @@ export class SessionController {
     return layout;
   }
 
+  /**
+   * Commits an in-progress crossfade's `incoming` artwork into `current` at full opacity
+   * so interrupting a crossfade never snaps the older painting back onto screen.
+   */
+  private promoteIncomingIfCrossfading(): void {
+    if (this.state !== 'crossfading' || !this.incoming) return;
+    this.fadeId += 1;
+    this.clearStepTimers();
+    this.current = this.incoming;
+    this.incoming = null;
+    this.state = 'showing';
+    this.pendingHistoryAppend = false;
+    this.emitSlots();
+    this.fx.snapOpacities(true);
+  }
+
   private loadItem(currentSession: number, item: CuratedItem, recordHistory: boolean): void {
     if (this.sessionId !== currentSession) return;
     this.clearStepTimers();
+    this.fadeId += 1;
     this.requestId += 1;
     const reqId = this.requestId;
 
     if (recordHistory) {
-      // Truncate forward branch if user had navigated backward and now loads a new curated work.
-      if (this.historyIndex < this.history.length - 1) {
-        this.history = this.history.slice(0, this.historyIndex + 1);
+      if (this.pendingHistoryAppend && this.historyIndex === this.history.length - 1 && this.history.length > 0) {
+        // Replace an unloaded newly-appended entry so rapid Right skips do not leave ghost items in history.
+        this.history[this.historyIndex] = item;
+      } else {
+        // Truncate forward branch if user had navigated backward and now loads a new curated work.
+        if (this.historyIndex < this.history.length - 1) {
+          this.history = this.history.slice(0, this.historyIndex + 1);
+        }
+        this.history.push(item);
+        if (this.history.length > MAX_HISTORY) {
+          this.history.shift();
+        }
+        this.historyIndex = this.history.length - 1;
       }
-      this.history.push(item);
-      if (this.history.length > MAX_HISTORY) {
-        this.history.shift();
-      }
-      this.historyIndex = this.history.length - 1;
+      this.pendingHistoryAppend = true;
+    } else {
+      this.pendingHistoryAppend = false;
     }
 
     const shown: Shown = {
@@ -575,12 +655,13 @@ export class SessionController {
     this.fx.fadeCurrentOut(() => clearCurrent());
   }
 
-  private beginCrossfade(currentSession: number, incomingReqId: number): void {
+  private beginCrossfade(currentSession: number, incomingReqId: number, durationMs: number): void {
     if (this.sessionId !== currentSession || this.incoming?.requestId !== incomingReqId) return;
     this.clearStepTimers();
     this.fadeId += 1;
     const activeFade = this.fadeId;
     this.state = 'crossfading';
+    this.emitSlots();
 
     const finish = () => {
       if (
@@ -601,8 +682,8 @@ export class SessionController {
     };
 
     // Hard deadline bound to `activeFade` + `incomingReqId`.
-    this.watchdogTimer = this.fx.setTimeout(finish, this.config.crossfadeMs + 1000);
-    this.fx.runCrossfade(() => finish());
+    this.watchdogTimer = this.fx.setTimeout(finish, durationMs + 1000);
+    this.fx.runCrossfade(() => finish(), durationMs);
   }
 
   private handleLoadFailure(currentSession: number, reqId: number): void {

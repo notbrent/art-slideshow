@@ -69,6 +69,7 @@ const defaultConfig: SessionConfig = {
   sessionMs: 4 * 60 * 60 * 1000,
   fadeMs: 1500,
   crossfadeMs: 2800,
+  manualCrossfadeMs: 420,
   crossfadeLoadGraceMs: 10_000,
   loadTimeoutMs: 60_000,
   retryDelayMs: 5_000,
@@ -87,7 +88,7 @@ function createHarness(
   let held = false;
   let keepAwake = false;
   const prefetched: string[] = [];
-  const pendingCrossfades: ((finished: boolean) => void)[] = [];
+  const pendingCrossfades: { complete: (finished: boolean) => void; durationMs: number }[] = [];
   const pendingFadeOuts: ((finished: boolean) => void)[] = [];
 
   const controller = new SessionController(
@@ -107,8 +108,8 @@ function createHarness(
         keepAwake = active;
       },
       fadeCurrentIn: () => {},
-      runCrossfade: (onComplete) => {
-        pendingCrossfades.push(onComplete);
+      runCrossfade: (onComplete, durationMs) => {
+        pendingCrossfades.push({ complete: onComplete, durationMs });
       },
       fadeCurrentOut: (onComplete) => {
         pendingFadeOuts.push(onComplete);
@@ -153,7 +154,7 @@ function createHarness(
     pendingCrossfades,
     pendingFadeOuts,
     flushCrossfade(finished = true) {
-      pendingCrossfades.shift()?.(finished);
+      pendingCrossfades.shift()?.complete(finished);
     },
     flushFadeOut(finished = true) {
       pendingFadeOuts.shift()?.(finished);
@@ -174,24 +175,78 @@ test('two-slot crossfade promotes incoming to current cleanly and ignores stale 
   expect(h.slots.incoming).not.toBeNull();
   const req2 = h.slots.incoming!.requestId;
 
-  // When incoming finishes loading, crossfade runs.
+  // When incoming finishes loading, crossfade runs using ambient duration.
   h.controller.onDisplay(req2);
   expect(h.controller.getState()).toBe('crossfading');
-  const staleFadeCb = h.pendingCrossfades[0];
+  expect(h.pendingCrossfades[0].durationMs).toBe(defaultConfig.crossfadeMs);
+  expect(h.controller.getDisplayed()?.requestId).toBe(req2);
+  const staleFadeCb = h.pendingCrossfades[0].complete;
 
-  // User skips mid-crossfade to req3 -> old crossfade callback must be ignored!
+  // User skips mid-crossfade to req3 -> req2 promotes to current (never snaps back to req1!)
+  // and old crossfade callback is ignored.
   h.controller.next();
+  expect(h.slots.current?.requestId).toBe(req2);
   const req3 = h.slots.incoming!.requestId;
   h.controller.onDisplay(req3);
+  expect(h.pendingCrossfades[1].durationMs).toBe(420);
   staleFadeCb(true); // stale fade from req2!
   expect(h.controller.getState()).toBe('crossfading');
   expect(h.slots.incoming?.requestId).toBe(req3);
 
   // Completing req3's fade promotes req3 cleanly.
-  h.pendingCrossfades[1](true);
+  h.pendingCrossfades[1].complete(true);
   expect(h.controller.getState()).toBe('showing');
   expect(h.slots.current?.requestId).toBe(req3);
   expect(h.slots.incoming).toBeNull();
+});
+
+test('rapid Right and Left presses advance cleanly without jumping back to an older painting', () => {
+  const entries = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => makeEntry(id));
+  const h = createHarness(entries);
+  h.controller.start();
+  const idA = h.slots.current!.entry.id;
+  h.controller.onDisplay(h.slots.current!.requestId);
+
+  // Press Right #1: B loads and begins crossfading in.
+  h.controller.next();
+  const idB = h.slots.incoming!.entry.id;
+  h.controller.onDisplay(h.slots.incoming!.requestId);
+  expect(h.controller.getState()).toBe('crossfading');
+
+  // Press Right #2 mid-crossfade: B must promote to current (never revert to A!) while C loads.
+  h.controller.next();
+  expect(h.slots.current?.entry.id).toBe(idB);
+  const idC = h.slots.incoming!.entry.id;
+  expect(idC).not.toBe(idA);
+  expect(idC).not.toBe(idB);
+
+  // Press Right #3 BEFORE C finishes loading: current stays B, D replaces unloaded C (no ghost history).
+  h.controller.next();
+  expect(h.slots.current?.entry.id).toBe(idB);
+  const idD = h.slots.incoming!.entry.id;
+  expect(idD).not.toBe(idC);
+  h.controller.onDisplay(h.slots.incoming!.requestId);
+  h.pendingCrossfades.at(-1)!.complete(true);
+  expect(h.slots.current?.entry.id).toBe(idD);
+
+  // Now pressing Left steps back through actually-viewed history: D -> B -> A!
+  expect(h.controller.previous()).toBe(true);
+  expect(h.slots.incoming?.entry.id).toBe(idB);
+  // Press Left again immediately before B finishes loading -> goes straight to A!
+  expect(h.controller.previous()).toBe(true);
+  expect(h.slots.incoming?.entry.id).toBe(idA);
+  h.controller.onDisplay(h.slots.incoming!.requestId);
+  h.pendingCrossfades.at(-1)!.complete(true);
+  expect(h.slots.current?.entry.id).toBe(idA);
+
+  // Press Right repeatedly forward through history (A -> B -> D) and beyond to a new work.
+  h.controller.next();
+  expect(h.slots.incoming?.entry.id).toBe(idB);
+  h.controller.next();
+  expect(h.slots.incoming?.entry.id).toBe(idD);
+  h.controller.onDisplay(h.slots.incoming!.requestId);
+  h.pendingCrossfades.at(-1)!.complete(true);
+  expect(h.slots.current?.entry.id).toBe(idD);
 });
 
 test('end() watchdog unmounts artwork even when native fade callback is withheld', () => {

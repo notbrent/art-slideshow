@@ -21,7 +21,7 @@ type FrameBoxProps = {
 };
 
 function FrameSurround({ style, metrics, artworkRect, eveningScrimOpacity, image }: FrameBoxProps) {
-  const { frameWidth, filletWidth, bevelWidth } = metrics;
+  const { frameWidth, filletWidth, innerMatWidth, bevelWidth } = metrics;
   const innerRimInset = frameWidth + filletWidth;
   const bevelRect = {
     left: artworkRect.left - bevelWidth,
@@ -29,6 +29,15 @@ function FrameSurround({ style, metrics, artworkRect, eveningScrimOpacity, image
     width: artworkRect.width + bevelWidth * 2,
     height: artworkRect.height + bevelWidth * 2,
   };
+  const doubleMatRect =
+    innerMatWidth > 0 && style.innerMat
+      ? {
+          left: bevelRect.left - innerMatWidth,
+          top: bevelRect.top - innerMatWidth,
+          width: bevelRect.width + innerMatWidth * 2,
+          height: bevelRect.height + innerMatWidth * 2,
+        }
+      : null;
 
   return (
     <View style={StyleSheet.absoluteFill}>
@@ -57,6 +66,28 @@ function FrameSurround({ style, metrics, artworkRect, eveningScrimOpacity, image
           },
         ]}
       />
+
+      {/* Optional carved/metallic outer molding ridge highlight (gilded & hardwood frames) */}
+      {style.outerLip && (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.inset,
+            {
+              top: Math.max(2, Math.round(frameWidth * 0.22)),
+              right: Math.max(2, Math.round(frameWidth * 0.22)),
+              bottom: Math.max(2, Math.round(frameWidth * 0.22)),
+              left: Math.max(2, Math.round(frameWidth * 0.22)),
+              borderWidth: 2,
+              borderTopColor: style.outerLip,
+              borderLeftColor: style.outerLip,
+              borderRightColor: style.frameBottom,
+              borderBottomColor: style.frameBottom,
+              opacity: 0.72,
+            },
+          ]}
+        />
+      )}
 
       {/* Subtle inner fillet / rabbet step */}
       <View
@@ -92,6 +123,26 @@ function FrameSurround({ style, metrics, artworkRect, eveningScrimOpacity, image
         ]}
       />
 
+      {/* Optional conservation double-mat accent slip */}
+      {doubleMatRect && style.innerMat && (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.artwork,
+            doubleMatRect,
+            {
+              backgroundColor: style.innerMat,
+              borderWidth: 2,
+              borderTopColor: style.bevelShadow,
+              borderLeftColor: style.bevelShadow,
+              borderRightColor: style.bevelHighlight,
+              borderBottomColor: style.bevelHighlight,
+              boxShadow: 'inset 0px 4px 10px rgba(0, 0, 0, 0.32)',
+            },
+          ]}
+        />
+      )}
+
       {/* 45° beveled mat opening around the recessed artwork */}
       <View
         style={[
@@ -126,8 +177,8 @@ function FrameSurround({ style, metrics, artworkRect, eveningScrimOpacity, image
 /**
  * Renders an artwork in one of three layouts:
  * - `minimal`: edge-to-edge on pure black
- * - `full-frame`: full-screen museum frame + archival mat
- * - `floating`: compact framed + matted piece floating on pure black
+ * - `full-frame`: full-screen museum frame + archival mat (including gilded, hardwood, double-mat, daytime)
+ * - `floating`: compact framed + matted piece floating on pure black or a dark museum gallery wall
  */
 export function FramedArtwork({ shown, eveningScrimOpacity = 0, onDisplay, onError }: Props) {
   const { entry, layout, requestId } = shown;
@@ -154,14 +205,23 @@ export function FramedArtwork({ shown, eveningScrimOpacity = 0, onDisplay, onErr
   }
 
   if (layout.kind === 'floating') {
+    const wallBg = layout.style.wallColor ?? '#000';
     return (
-      <View style={[StyleSheet.absoluteFill, styles.blackWall]}>
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: wallBg }]}>
+        {layout.style.wallColor && eveningScrimOpacity > 0 && (
+          <View
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(0, 0, 0, ${eveningScrimOpacity})` }]}
+          />
+        )}
         <View
           style={[
             styles.floatingFrame,
             layout.outerRect,
             {
-              boxShadow: '0px 18px 44px rgba(0, 0, 0, 0.72)',
+              boxShadow: layout.style.wallColor
+                ? '0px 26px 56px rgba(0, 0, 0, 0.78), 0px 8px 18px rgba(0, 0, 0, 0.55)'
+                : '0px 18px 44px rgba(0, 0, 0, 0.72)',
             },
           ]}
         >
