@@ -35,7 +35,8 @@
     "ios": {
       "bundleIdentifier": "com.brentsagents.art-slideshow",
       "infoPlist": {
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "UIAppSupportsHDR": false
       }
     },
     "extra": {
