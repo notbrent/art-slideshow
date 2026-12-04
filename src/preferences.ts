@@ -39,6 +39,7 @@ export type GalleryPreferences = {
   galleryFilters: GalleryFilters;
   panelLayout: PanelLayout;
   autoCaption: boolean;
+  suppressHdrWarning: boolean;
   favoriteIds: string[];
   hiddenIds: string[];
   seenIds: string[];
@@ -53,6 +54,7 @@ export function emptyPreferences(): GalleryPreferences {
     galleryFilters: { ...DEFAULT_GALLERY_FILTERS },
     panelLayout: DEFAULT_PANEL_LAYOUT,
     autoCaption: true,
+    suppressHdrWarning: false,
     favoriteIds: [],
     hiddenIds: [],
     seenIds: [],
@@ -95,6 +97,7 @@ export function sanitizePreferences(raw: unknown): GalleryPreferences {
       ? (obj.panelLayout as PanelLayout)
       : DEFAULT_PANEL_LAYOUT;
   const autoCaption = typeof obj.autoCaption === 'boolean' ? obj.autoCaption : true;
+  const suppressHdrWarning = typeof obj.suppressHdrWarning === 'boolean' ? obj.suppressHdrWarning : false;
 
   const toStringList = (val: unknown, limit?: number): string[] => {
     if (!Array.isArray(val)) return [];
@@ -107,6 +110,7 @@ export function sanitizePreferences(raw: unknown): GalleryPreferences {
     galleryFilters: sanitizeGalleryFilters(obj.galleryFilters),
     panelLayout,
     autoCaption,
+    suppressHdrWarning,
     favoriteIds: toStringList(obj.favoriteIds),
     hiddenIds: toStringList(obj.hiddenIds),
     seenIds: toStringList(obj.seenIds, MAX_SEEN_IDS),

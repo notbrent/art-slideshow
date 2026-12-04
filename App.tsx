@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 
 import catalogueJson from './assets/catalogue.json';
+import { getTvDisplayModeAsync, type TvDisplayModeInfo } from './modules/tv-display-mode';
 import { getTimeOfDayProfile } from './src/ambiance';
 import { filterCatalogue, type CatalogueEntry } from './src/catalogue';
 import {
@@ -46,6 +47,7 @@ import {
   type FrameMode,
 } from './src/frame';
 import { FramedArtwork } from './src/FramedArtwork';
+import { HdrWarningModal } from './src/HdrWarningModal';
 import {
   PIXEL_SHIFT_GLIDE_MS,
   pixelShiftIntervalMs,
@@ -156,6 +158,18 @@ function ArtSlideshowApp() {
   const [placardJitterX, setPlacardJitterX] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [loadingSlow, setLoadingSlow] = useState(false);
+  const [displayMode, setDisplayMode] = useState<TvDisplayModeInfo | null>(null);
+  const [checkingDisplay, setCheckingDisplay] = useState(false);
+  const [hdrStatusNote, setHdrStatusNote] = useState<string | null>(null);
+  const [suppressHdrWarning, setSuppressHdrWarning] = useState<boolean>(
+    () => prefsRef.current!.suppressHdrWarning
+  );
+  const hdrLoggedRef = useRef(false);
+  const hdrRecheckTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const hdrNoteTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const hdrWarningVisible = Boolean(displayMode?.isOutputtingHDR && !suppressHdrWarning && !ended);
+  const hdrWarningVisibleRef = useRef(hdrWarningVisible);
+  hdrWarningVisibleRef.current = hdrWarningVisible;
 
   const keepAwakeDesiredRef = useRef(false);
   /**
@@ -247,6 +261,63 @@ function ArtSlideshowApp() {
     setToast(message);
     toastTimer.current = setTimeout(() => setToast(null), TOAST_DURATION_MS);
   }, []);
+
+  const checkDisplayMode = useCallback(
+    async (userInitiated = false) => {
+      if (userInitiated) setCheckingDisplay(true);
+      clearTimeout(hdrRecheckTimerRef.current);
+      clearTimeout(hdrNoteTimerRef.current);
+      const info = await getTvDisplayModeAsync();
+      setDisplayMode(info);
+      if (userInitiated) setCheckingDisplay(false);
+
+      if (info.isOutputtingHDR && !hdrLoggedRef.current) {
+        hdrLoggedRef.current = true;
+        Observe.logEvent('display.hdr_output_detected', {
+          severity: 'warn',
+          attributes: {
+            edr_headroom: Number(info.currentEDRHeadroom.toFixed(2)),
+            potential_edr_headroom: Number(info.potentialEDRHeadroom.toFixed(2)),
+            ...(info.isMatchContentEnabled !== null
+              ? { match_content_enabled: info.isMatchContentEnabled }
+              : {}),
+          },
+        });
+      }
+
+      if (info.isDisplayModeSwitchInProgress) {
+        hdrRecheckTimerRef.current = setTimeout(() => {
+          void checkDisplayMode(false);
+        }, 1500);
+      } else if (userInitiated) {
+        if (info.isOutputtingHDR) {
+          clearTimeout(hdrNoteTimerRef.current);
+          setHdrStatusNote(`Still outputting HDR (${info.currentEDRHeadroom.toFixed(1)}×)`);
+          hdrNoteTimerRef.current = setTimeout(() => setHdrStatusNote(null), 3500);
+        } else {
+          setHdrStatusNote(null);
+          showToast('Display is now in SDR');
+        }
+      }
+    },
+    [showToast]
+  );
+
+  const confirmDisableHdrWarning = useCallback(() => {
+    setSuppressHdrWarning(true);
+    if (prefsRef.current) {
+      prefsRef.current = { ...prefsRef.current, suppressHdrWarning: true };
+      savePreferences(prefsRef.current);
+      flushPreferences();
+    }
+    Observe.logEvent('display.hdr_warning_disabled', {
+      severity: 'warn',
+      attributes: {
+        edr_headroom: Number((displayMode?.currentEDRHeadroom ?? 1).toFixed(2)),
+      },
+    });
+    showToast('HDR warning disabled');
+  }, [displayMode, showToast]);
 
   const hidePlacard = useCallback(() => {
     clearTimeout(placardTimer.current);
@@ -452,6 +523,10 @@ function ArtSlideshowApp() {
     if (AppState.currentState === 'active') {
       started = true;
       controller.start();
+      // Give Apple TV ~1.4s to complete any UIAppSupportsHDR=false HDMI switch to SDR before checking.
+      hdrRecheckTimerRef.current = setTimeout(() => {
+        void checkDisplayMode(false);
+      }, 1400);
     }
     const subscription = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'background') {
@@ -466,15 +541,22 @@ function ArtSlideshowApp() {
           forceKeepAwake();
         }
       }
+      if (nextState === 'active') {
+        hdrRecheckTimerRef.current = setTimeout(() => {
+          void checkDisplayMode(false);
+        }, 1000);
+      }
     });
     return () => {
       subscription.remove();
       flushPreferences();
+      clearTimeout(hdrRecheckTimerRef.current);
+      clearTimeout(hdrNoteTimerRef.current);
       clearTimeout(placardTimer.current);
       clearTimeout(toastTimer.current);
       controller.dispose();
     };
-  }, [forceKeepAwake]);
+  }, [checkDisplayMode, forceKeepAwake]);
 
   const dismissModal = useCallback(() => {
     if (placardModeRef.current === 'exhibitions') {
@@ -486,6 +568,10 @@ function ArtSlideshowApp() {
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (hdrWarningVisibleRef.current) {
+        // Keep Step 1 strictly persistent; Modal onRequestClose handles Step 2 -> Step 1.
+        return true;
+      }
       if (placardModeRef.current === 'full' || placardModeRef.current === 'exhibitions') {
         dismissModal();
         return true;
@@ -662,6 +748,7 @@ function ArtSlideshowApp() {
   }, []);
 
   useTVEventHandler((event) => {
+    if (hdrWarningVisibleRef.current) return;
     const action = String(event.eventKeyAction);
     const controller = controllerRef.current;
     if (!controller) return;
@@ -736,7 +823,12 @@ function ArtSlideshowApp() {
   const renderedSlots = [slots.current, slots.incoming].filter((s): s is NonNullable<typeof s> => s !== null);
   const statusMessage = toast ?? (loadingSlow ? 'Loading artwork…' : null);
 
-  const isModalVisible = placardMode === 'full' || placardMode === 'exhibitions';
+  const isModalVisible = hdrWarningVisible || placardMode === 'full' || placardMode === 'exhibitions';
+  const effectiveOledDimmer = hdrWarningVisible
+    ? 0.65
+    : displayMode?.isOutputtingHDR
+      ? Math.min(0.45, timeProfile.oledDimmerOpacity + 0.14)
+      : timeProfile.oledDimmerOpacity;
 
   return (
     <ObserveErrorBoundary fallback={() => <View style={styles.screen} />}>
@@ -770,7 +862,7 @@ function ArtSlideshowApp() {
                 <FramedArtwork
                   shown={slot}
                   eveningScrimOpacity={timeProfile.eveningScrimOpacity}
-                  oledDimmerOpacity={timeProfile.oledDimmerOpacity}
+                  oledDimmerOpacity={effectiveOledDimmer}
                   onDisplay={(reqId) => controllerRef.current?.onDisplay(reqId)}
                   onError={(reqId, message) => controllerRef.current?.onError(reqId, message)}
                 />
@@ -779,7 +871,7 @@ function ArtSlideshowApp() {
           })}
         </Animated.View>
 
-        {activeEntry && !ended && (
+        {activeEntry && !ended && !hdrWarningVisible && (
           <MuseumPlacard
             entry={activeEntry.entry}
             roomTitle={activeEntry.roomTitle}
@@ -846,6 +938,17 @@ function ArtSlideshowApp() {
             onInteraction={refreshActiveModal}
           />
         )}
+
+        <HdrWarningModal
+          visible={hdrWarningVisible}
+          displayMode={displayMode}
+          checking={checkingDisplay}
+          statusNote={hdrStatusNote}
+          onRecheck={() => {
+            void checkDisplayMode(true);
+          }}
+          onConfirmDisable={confirmDisableHdrWarning}
+        />
 
         {!isModalVisible && <StatusPill message={statusMessage} />}
       </Pressable>

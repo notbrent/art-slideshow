@@ -43,6 +43,7 @@ test('sanitizePreferences migrates legacy frame modes, validates collection filt
     },
     panelLayout: 'deck',
     autoCaption: true,
+    suppressHdrWarning: false,
     favoriteIds: ['a', 'b'],
     hiddenIds: ['x'],
     seenIds: ['s1', 's2'],
@@ -52,6 +53,7 @@ test('sanitizePreferences migrates legacy frame modes, validates collection filt
     frameMode: 'dark-gallery',
     panelLayout: 'sidebar',
     autoCaption: false,
+    suppressHdrWarning: true,
     collectionFilter: 'oil-paintings',
     galleryFilters: {
       exhibition: 'evening-nocturnes',
@@ -68,6 +70,7 @@ test('sanitizePreferences migrates legacy frame modes, validates collection filt
   expect(migrated.frameMode).toBe('obsidian-mat');
   expect(migrated.panelLayout).toBe('sidebar');
   expect(migrated.autoCaption).toBe(false);
+  expect(migrated.suppressHdrWarning).toBe(true);
   expect(migrated.collectionFilter).toBe('oil-paintings');
   expect(migrated.galleryFilters).toEqual({
     exhibition: 'evening-nocturnes',
