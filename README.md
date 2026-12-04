@@ -1,18 +1,22 @@
 # Art Slideshow
 
-An Apple TV (tvOS) app built with Expo SDK 58 and `react-native-tvos` that turns an OLED TV into a calm, gallery-style art display—the slideshow side of Samsung's *The Frame*, powered by public-domain museum art, native tvOS Liquid Glass controls, and OLED burn-in care.
+An Apple TV (tvOS) app built with Expo SDK 58 and `react-native-tvos` that turns an OLED TV into a calm, gallery-style art display—the slideshow side of Samsung's *The Frame*, powered by public-domain museum art, native tvOS Liquid Glass (`expo-glass-effect`) and Apple SF Symbols (`expo-symbols`), and OLED burn-in care.
 
-| Ambient Glow + Bottom Deck (Liquid Glass) | Curator's Wall Sidebar (Liquid Glass) |
+| Ambient Glow *(Default)* | Bottom Deck *(Liquid Glass)* |
 |---|---|
-| ![Ambient Glow with Liquid Glass Bottom Deck](docs/screenshots/panel-deck.jpg) | ![Liquid Glass Wall Sidebar](docs/screenshots/panel-sidebar.jpg) |
+| ![Ambient Glow Default Frame](docs/screenshots/ambient-glow.jpg) | ![Liquid Glass Bottom Deck](docs/screenshots/panel-deck.jpg) |
 
-| Walnut Floater | White Oak & Belgian Linen |
+| Curator's Wall Sidebar *(Liquid Glass)* | Walnut Floater |
 |---|---|
-| ![Walnut Floater Frame](docs/screenshots/walnut-floater.jpg) | ![White Oak and Belgian Linen Frame](docs/screenshots/oak-linen.jpg) |
+| ![Liquid Glass Wall Sidebar](docs/screenshots/panel-sidebar.jpg) | ![Walnut Floater Frame](docs/screenshots/walnut-floater.jpg) |
 
-| Brushed Satin Brass | Museum Salon Wall |
+| White Oak & Belgian Linen | Brushed Satin Brass |
 |---|---|
-| ![Brushed Satin Brass Frame](docs/screenshots/brushed-brass.jpg) | ![Museum Salon Wall](docs/screenshots/salon-wall.jpg) |
+| ![White Oak and Belgian Linen Frame](docs/screenshots/oak-linen.jpg) | ![Brushed Satin Brass Frame](docs/screenshots/brushed-brass.jpg) |
+
+| Museum Salon Wall | Obsidian Mat |
+|---|---|
+| ![Museum Salon Wall](docs/screenshots/salon-wall.jpg) | ![Obsidian Mat Frame](docs/screenshots/obsidian-mat.jpg) |
 
 The bundled catalogue holds 14,805 CC0 paintings, drawings, and prints from the [Cleveland Museum of Art's open access collection](https://www.clevelandart.org/open-access) (enriched with artwork type & medium so **Color Paintings** is the default collection, with 5 switchable collections up to the full archive). Every work is high enough resolution that a 4K (`3840×2160`) screen never enlarges it, and four iconic CC0 works are bundled locally for instant cold start and seamless offline fallback.
 
@@ -76,7 +80,7 @@ bunx eas-cli build --platform ios --profile production --auto-submit
 
 ### Switchable Liquid Glass Panels & Auto Title
 - **Bottom Deck** *(default)* — two-tier Apple TV+ Liquid Glass layout with inline circular SF Symbol actions and a floating settings capsule
-- **Wall Sidebar** — left-edge vertical Liquid Glass gallery placard leaving the artwork unobstructed
+- **Wall Sidebar** — compact floating left-edge Liquid Glass gallery placard leaving the artwork unobstructed; switch freely between **Bottom Deck** and **Wall Sidebar** right from the panel
 - **Auto Title (`On` / `Off`)** — toggle whether a brief title caption automatically fades in on slide changes (press **Down** or **Select** anytime to inspect a piece)
 
 ### 5 Collection Filters
@@ -91,14 +95,14 @@ bunx eas-cli build --platform ios --profile production --auto-submit
 <details>
 <summary><strong>How a session works & remote controls</strong></summary>
 
-A session starts when the app opens, launching immediately on a bundled CC0 highlight and then flowing through curated thematic rooms (6–7 works per room—e.g. Impressionism, 19th-Century Landscapes, Japanese Woodblocks, Artist Spotlights, and Archive Discovery) with smooth 2.8-second crossfades. Seen history, favorites, hidden works, frame style, and collection filter are persisted locally in tvOS `Library/Caches`.
+A session starts when the app opens, launching immediately on a bundled CC0 highlight and then flowing through curated thematic rooms (6–7 works per room—e.g. Impressionism, 19th-Century Landscapes, Japanese Woodblocks, Artist Spotlights, and Archive Discovery) with smooth 2.8-second crossfades. Seen history, favorites, hidden works, frame style, collection filter, panel layout, and Auto Title preference are persisted locally in tvOS `Library/Caches`.
 
 While a session runs, the app sets `UIApplication.isIdleTimerDisabled` (through `expo-keep-awake`) to hold off the tvOS screensaver. During brief network outages, it falls back seamlessly to disk-cached and bundled starter works rather than going black.
 
 | Remote input | Action |
 |---|---|
 | `Right` / `Left` (or swipe) | Next / previous artwork in session history (supports rapid browsing) |
-| `Down` / `Select` | Open the native Liquid Glass museum panel (**Bottom Deck** or **Wall Sidebar**) with **Frame**, **Collection**, **Auto Title**, **Favorite**, **Hold**, and **Hide** controls |
+| `Down` / `Select` | Open the native Liquid Glass museum panel (**Bottom Deck** or **Wall Sidebar**) with **Frame**, **Collection**, **Auto Title**, **Panel**, **Favorite**, **Hold**, and **Hide** controls |
 | `Back` *(while panel is open)* | Dismiss the panel cleanly |
 | `Up` / Long-press `Up` | Cycle forward / backward through the 7 museum frame styles |
 | `Play/Pause` | Hold current work (auto-resumes after 30 minutes for OLED safety) |
@@ -115,9 +119,9 @@ A session ends after 4 hours. The screen fades to black and tvOS idle behaviour 
 A static image wears an OLED panel unevenly. The app reduces this risk and does not remove it.
 
 - Each image is visible for one interval (default 5 minutes). When the next image is slow to load, a 10-second OLED grace deadline fades the current image to pure black so no artwork overstays. Play/Pause holds are capped at 30 minutes.
-- Default framing uses low-luminance **Obsidian Mat** archival charcoal mats with per-slide subtle aperture variation, while evening hours (20:00–06:59) apply a soft dark scrim.
+- Default framing uses **Ambient Glow** (a low-luminance blurred color wash blended over pure OLED black), with **Obsidian Mat**, dark gallery walls, and **Full Screen** pure black also available; evening hours (20:00–06:59) apply a soft dark scrim.
 - Every artwork scales subtly between 98.5% and 100% and applies an imperceptible ±0.5% OLED pixel shift around visual center so edges do not sit on identical subpixel rows across slides.
-- The launch screen is black, there is no standing UI on screen (both the 6-second auto-caption and the Liquid Glass placard fade completely to 0%), and a session ends after 4 hours.
+- The launch screen is black, there is no standing UI on screen (**Auto Title** can be disabled completely or fades out after 6 seconds, and the Liquid Glass panel fades completely to 0%), and a session ends after 4 hours.
 
 Also do these on the TV and the Apple TV:
 
