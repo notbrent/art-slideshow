@@ -536,61 +536,59 @@ export function ExhibitionsOverlay({
   return (
     <View style={styles.root}>
       <View style={styles.scrim}>
-        {/* Top tvOS Native Liquid Glass Segmented Tab Bar + Live Count */}
-        <View style={styles.topBar}>
-          <TVFocusGuideView autoFocus style={styles.tabBarGuide}>
-            <GlassSurface tintColor="rgba(20, 20, 24, 0.30)" style={styles.tabBar}>
-              <SegmentedTabButton
-                icon="photo.on.rectangle.angled"
-                label="Exhibitions"
-                selected={activeTab === 'exhibitions'}
-                focusable={visible}
-                onPress={() => {
-                  setActiveTab('exhibitions');
-                  setShowRecent(false);
-                  onInteraction();
-                }}
-                onFocus={() => {
-                  setActiveTab('exhibitions');
-                  handleFocus('Browse curated museum exhibitions & 20-minute finite visits');
-                }}
-              />
-              <SegmentedTabButton
-                icon="slider.horizontal.3"
-                label="Filters"
-                selected={activeTab === 'filters'}
-                badgeCount={activeFilterCount > 0 ? activeFilterCount : undefined}
-                focusable={visible}
-                onPress={() => {
-                  setActiveTab('filters');
-                  onInteraction();
-                }}
-                onFocus={() => {
-                  setActiveTab('filters');
-                  handleFocus('Filter by Museum, Subject, TV Fit, Measured Mood & Rotation Pace');
-                }}
-              />
-              <SegmentedTabButton
-                icon="sparkles.tv"
-                label="OLED Care"
-                selected={activeTab === 'oled'}
-                focusable={visible}
-                onPress={() => {
-                  setActiveTab('oled');
-                  onInteraction();
-                }}
-                onFocus={() => {
-                  setActiveTab('oled');
-                  handleFocus('Configure Stop Timer, Gallery Hours & SDR/HDR display protection');
-                }}
-              />
-            </GlassSurface>
-          </TVFocusGuideView>
+        {/* Full-width TVFocusGuideView so pressing Up from ANY card or tile reaches the top tab bar. */}
+        <TVFocusGuideView autoFocus style={styles.topBar}>
+          <GlassSurface tintColor="rgba(20, 20, 24, 0.30)" style={styles.tabBar}>
+            <SegmentedTabButton
+              icon="photo.on.rectangle.angled"
+              label="Exhibitions"
+              selected={activeTab === 'exhibitions'}
+              focusable={visible}
+              onPress={() => {
+                setActiveTab('exhibitions');
+                setShowRecent(false);
+                onInteraction();
+              }}
+              onFocus={() => {
+                setActiveTab('exhibitions');
+                handleFocus('Browse curated museum exhibitions & 20-minute finite visits');
+              }}
+            />
+            <SegmentedTabButton
+              icon="slider.horizontal.3"
+              label="Filters"
+              selected={activeTab === 'filters'}
+              badgeCount={activeFilterCount > 0 ? activeFilterCount : undefined}
+              focusable={visible}
+              onPress={() => {
+                setActiveTab('filters');
+                onInteraction();
+              }}
+              onFocus={() => {
+                setActiveTab('filters');
+                handleFocus('Filter by Museum, Subject, TV Fit, Measured Mood & Rotation Pace');
+              }}
+            />
+            <SegmentedTabButton
+              icon="sparkles.tv"
+              label="OLED Care"
+              selected={activeTab === 'oled'}
+              focusable={visible}
+              onPress={() => {
+                setActiveTab('oled');
+                onInteraction();
+              }}
+              onFocus={() => {
+                setActiveTab('oled');
+                handleFocus('Configure Stop Timer, Gallery Hours & SDR/HDR display protection');
+              }}
+            />
+          </GlassSurface>
 
           <Text style={styles.headerMeta} numberOfLines={1}>
             {headerMeta}
           </Text>
-        </View>
+        </TVFocusGuideView>
 
         {/* Tab 1: Curated Exhibitions + Finite Museum Visits */}
         {activeTab === 'exhibitions' && (
@@ -866,15 +864,14 @@ const styles = StyleSheet.create({
       'linear-gradient(to top, rgba(6, 6, 8, 0.96) 0%, rgba(6, 6, 8, 0.84) 68%, rgba(6, 6, 8, 0) 100%)',
   },
   topBar: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 24,
   },
-  tabBarGuide: {
-    alignSelf: 'flex-start',
-  },
   tabBar: {
+    alignSelf: 'flex-start',
     flexDirection: 'row',
     alignItems: 'center',
     padding: 6,
@@ -1169,7 +1166,8 @@ const styles = StyleSheet.create({
     color: 'rgba(20, 19, 18, 0.66)',
   },
   resetGuide: {
-    alignSelf: 'flex-start',
+    width: '100%',
+    alignItems: 'flex-start',
   },
   resetBtn: {
     height: 50,
