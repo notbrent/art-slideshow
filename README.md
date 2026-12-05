@@ -14,28 +14,24 @@ An Apple TV (tvOS) fine-art gallery built with Expo SDK 58 and `react-native-tvo
 |---|---|
 | ![16:9 Fill OLED Frame](docs/screenshots/fill-screen.jpg) | ![Gallery Diptych OLED Frame](docs/screenshots/gallery-diptych.jpg) |
 
-| Ambient Glow | Curator's Wall Sidebar *(Liquid Glass)* |
+| Ambient Glow | Walnut Floater |
 |---|---|
-| ![Ambient Glow Frame](docs/screenshots/ambient-glow.jpg) | ![Liquid Glass Wall Sidebar](docs/screenshots/panel-sidebar.jpg) |
+| ![Ambient Glow Frame](docs/screenshots/ambient-glow.jpg) | ![Walnut Floater Frame](docs/screenshots/walnut-floater.jpg) |
 
 <details>
-<summary><strong>More museum frame styles (Walnut Floater, White Oak & Linen, Brushed Brass, Salon Wall, Obsidian Mat)</strong></summary>
+<summary><strong>More museum frame styles (White Oak &amp; Linen, Brushed Brass, Salon Wall, Obsidian Mat)</strong></summary>
 
-| Walnut Floater | White Oak & Belgian Linen |
+| White Oak & Belgian Linen | Brushed Satin Brass |
 |---|---|
-| ![Walnut Floater Frame](docs/screenshots/walnut-floater.jpg) | ![White Oak and Belgian Linen Frame](docs/screenshots/oak-linen.jpg) |
+| ![White Oak and Belgian Linen Frame](docs/screenshots/oak-linen.jpg) | ![Brushed Satin Brass Frame](docs/screenshots/brushed-brass.jpg) |
 
-| Brushed Satin Brass | Museum Salon Wall |
+| Museum Salon Wall | Obsidian Mat |
 |---|---|
-| ![Brushed Satin Brass Frame](docs/screenshots/brushed-brass.jpg) | ![Museum Salon Wall](docs/screenshots/salon-wall.jpg) |
-
-| Obsidian Mat |
-|---|
-| ![Obsidian Mat Frame](docs/screenshots/obsidian-mat.jpg) |
+| ![Museum Salon Wall](docs/screenshots/salon-wall.jpg) | ![Obsidian Mat Frame](docs/screenshots/obsidian-mat.jpg) |
 
 </details>
 
-The bundled catalogue holds **17,765 CC0 artworks** (**5,729 color paintings**, with **5,623 paintings pixel-measured** — 98.2% — for mean/highlight luminance, 3-stop palette, and smart focal-point cropping) across three public-domain museum collections — the [Cleveland Museum of Art](https://www.clevelandart.org/open-access) (`14,805`), the [National Gallery of Art](https://github.com/NationalGalleryOfArt/opendata) (`2,894`), and [The Metropolitan Museum of Art](https://github.com/metmuseum/openaccess) curated highlights (`66`). Every work is delivered at 4K-ready resolution, and four iconic CC0 works are bundled locally for instant cold start and seamless offline fallback.
+The bundled catalogue holds **17,765 CC0 artworks** (**5,675 color paintings**, with **5,569 paintings pixel-measured** — 98.1% — for mean/highlight luminance, 3-stop palette, and smart focal-point cropping) across three public-domain museum collections — the [Cleveland Museum of Art](https://www.clevelandart.org/open-access) (`14,805`), the [National Gallery of Art](https://github.com/NationalGalleryOfArt/opendata) (`2,894`), and [The Metropolitan Museum of Art](https://github.com/metmuseum/openaccess) curated highlights (`66`). Every work is delivered at 4K-ready resolution, and four iconic CC0 works are bundled locally for instant cold start and seamless offline fallback.
 
 Apple TV only. The app displays art while it is open in the foreground; it is not a system tvOS screensaver and does not run while the Apple TV sleeps.
 
@@ -71,7 +67,7 @@ bun test
 # Typecheck
 bun run typecheck
 
-# Enrich & merge all 4 CC0 museums (Cleveland, NGA, SMK Denmark, The Met) into assets/catalogue.json
+# Enrich & merge the 3 CC0 museums (Cleveland, NGA, The Met) into assets/catalogue.json
 bun tools/catalogue/ingest-museums.ts
 
 # Compute pixel-measured luminance, 3-stop palette, and focal-point metadata via native macOS Swift

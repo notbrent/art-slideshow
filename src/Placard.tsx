@@ -529,7 +529,6 @@ export function MuseumPlacard({
   const isExhibitions = mode === 'exhibitions';
   const isModalOpen = isFull || isExhibitions;
   const captionOpacity = useRef(new Animated.Value(0)).current;
-  const modalOpacity = useRef(new Animated.Value(0)).current;
   const [focusHint, setFocusHint] = useState('Cycle museum frame style');
   const [curatorNote, setCuratorNote] = useState<MuseumCuratorNote | null>(null);
 
@@ -549,17 +548,6 @@ export function MuseumPlacard({
       useNativeDriver: true,
     }).start();
   }, [captionOpacity, isCaption]);
-
-  useEffect(() => {
-    if (isModalOpen) {
-      modalOpacity.setValue(0);
-      Animated.timing(modalOpacity, {
-        toValue: 1,
-        duration: 140,
-        useNativeDriver: true,
-      }).start();
-    }
-  }, [isModalOpen, modalOpacity]);
 
   useEffect(() => {
     if (!isFull || !showCuratorNote) return;
@@ -657,15 +645,14 @@ export function MuseumPlacard({
           trapFocusRight
           style={styles.overlayLayer}
         >
-          <Animated.View
-            style={[
+          <OverlayFadeIn
+            style={
               isExhibitions
                 ? styles.exhibitionsBackdrop
                 : panelLayout === 'sidebar'
                   ? styles.sidebarBackdrop
-                  : styles.deckBackdrop,
-              { opacity: modalOpacity },
-            ]}
+                  : styles.deckBackdrop
+            }
           >
             <StatusPill message={toastMessage ?? null} />
 
@@ -1042,11 +1029,34 @@ export function MuseumPlacard({
               </View>
             </GlassSurface>
           )}
-          </Animated.View>
+          </OverlayFadeIn>
         </TVFocusGuideView>
       )}
     </>
   );
+}
+
+/** Fresh opacity per mount so reopening the overlay never flashes at 1 before fading in. */
+function OverlayFadeIn({
+  style,
+  children,
+}: {
+  style: StyleProp<ViewStyle>;
+  children: ReactNode;
+}) {
+  const opacity = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const anim = Animated.timing(opacity, {
+      toValue: 1,
+      duration: 140,
+      useNativeDriver: true,
+    });
+    anim.start();
+    return () => anim.stop();
+  }, [opacity]);
+
+  return <Animated.View style={[style, { opacity }]}>{children}</Animated.View>;
 }
 
 function toastIconFor(message: string): SFSymbol | null {
