@@ -447,7 +447,14 @@ function DrawerActionPill({
   const fg = focused ? '#141312' : active ? '#f6ddb0' : '#faf7f1';
 
   return (
-    <Animated.View style={{ alignSelf: 'flex-start', transform: [{ scale }] }}>
+    <Animated.View
+      style={{
+        alignSelf: 'flex-start',
+        maxWidth: '100%',
+        flexShrink: 1,
+        transform: [{ scale }],
+      }}
+    >
       <Pressable
         focusable={focusable}
         tvParallaxProperties={{ enabled: false }}
@@ -1233,9 +1240,10 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   drawerPill: {
+    maxWidth: '100%',
     height: 40,
     borderRadius: 20,
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     backgroundColor: 'rgba(255, 255, 255, 0.12)',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.16)',
@@ -1254,6 +1262,7 @@ const styles = StyleSheet.create({
   drawerPillText: {
     fontSize: 15,
     fontWeight: '600',
+    flexShrink: 1,
   },
   overlayLayer: {
     position: 'absolute',
