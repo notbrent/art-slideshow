@@ -22,6 +22,7 @@ export type TvDisplayModeInfo = {
 
 type NativeTvDisplayModeModule = {
   getDisplayModeAsync(): Promise<Record<string, unknown>>;
+  setIdleTimerDisabledAsync(disabled: boolean): Promise<boolean>;
   armExposureWatchdogAsync(generation: number, ttlMs: number): Promise<boolean>;
   disarmExposureWatchdogAsync(generation: number, keepBlankCover: boolean): Promise<void>;
   addListener?(eventName: string, listener: (payload: Record<string, unknown>) => void): EventSubscription;
@@ -120,6 +121,15 @@ export function subscribeWatchdogBlanked(
       const gen = typeof payload.generation === 'number' ? payload.generation : 0;
       listener(gen);
     });
+  } catch {
+    return null;
+  }
+}
+
+export async function setNativeIdleTimerDisabledAsync(disabled: boolean): Promise<boolean | null> {
+  if (!NativeTvDisplayMode?.setIdleTimerDisabledAsync) return null;
+  try {
+    return await NativeTvDisplayMode.setIdleTimerDisabledAsync(disabled);
   } catch {
     return null;
   }

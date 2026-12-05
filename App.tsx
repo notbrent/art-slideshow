@@ -22,6 +22,7 @@ import {
   armNativeExposureWatchdogAsync,
   disarmNativeExposureWatchdogAsync,
   getTvDisplayModeAsync,
+  setNativeIdleTimerDisabledAsync,
   subscribeDisplayModeChange,
   subscribeThermalStateChange,
   subscribeWatchdogBlanked,
@@ -278,25 +279,33 @@ function ArtSlideshowApp() {
   }, [recentIds, hiddenVersion]);
 
   const keepAwakeDesiredRef = useRef(false);
-  const forceKeepAwake = useCallback(() => {
-    void deactivateKeepAwake(KEEP_AWAKE_TAG)
-      .catch(() => {})
-      .finally(() => {
+  /**
+   * Asserts or releases tvOS idle-timer suppression atomically via our native Swift module
+   * (never toggling `false -> true` while active, which can let PineBoard launch the screensaver
+   * once the system idle duration has elapsed). Falls back to `expo-keep-awake` if unavailable.
+   */
+  const applyKeepAwake = useCallback((active: boolean) => {
+    void setNativeIdleTimerDisabledAsync(active).then((handled) => {
+      if (handled !== null) return;
+      if (active) {
         if (keepAwakeDesiredRef.current && AppState.currentState === 'active') {
           void activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => {});
         }
-      });
+      } else {
+        void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
+      }
+    });
   }, []);
 
   useEffect(() => {
     if (ended || hdrWarningVisible) return;
     const id = setInterval(() => {
       if (keepAwakeDesiredRef.current && AppState.currentState === 'active') {
-        forceKeepAwake();
+        void setNativeIdleTimerDisabledAsync(true);
       }
     }, 60 * 1000);
     return () => clearInterval(id);
-  }, [ended, hdrWarningVisible, forceKeepAwake]);
+  }, [ended, hdrWarningVisible]);
 
   const placardTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const placardAbsoluteTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -652,11 +661,7 @@ function ArtSlideshowApp() {
         },
         setKeepAwake: (active) => {
           keepAwakeDesiredRef.current = active;
-          if (active) {
-            forceKeepAwake();
-          } else {
-            void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
-          }
+          applyKeepAwake(active);
         },
         fadeCurrentIn: () => {
           const cur = slotsRef.current.current;
@@ -967,7 +972,7 @@ function ArtSlideshowApp() {
         } else {
           controller.onAppStateChange(nextState);
           if (keepAwakeDesiredRef.current) {
-            forceKeepAwake();
+            applyKeepAwake(true);
           }
         }
       } else {
@@ -990,7 +995,7 @@ function ArtSlideshowApp() {
       clearTimeout(toastTimer.current);
       controller.dispose();
     };
-  }, [canStartPlayback, checkDisplayMode, flushExposureTelemetry, forceKeepAwake]);
+  }, [applyKeepAwake, canStartPlayback, checkDisplayMode, flushExposureTelemetry]);
 
   // Collapse Curator's Note drawer whenever leaving the full placard mode.
   useEffect(() => {

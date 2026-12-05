@@ -20,6 +20,7 @@ public final class TvDisplayModeModule: Module {
   private var watchdogGeneration: Int = 0
   private var watchdogDeadlineMonotonic: TimeInterval = 0
   private var blankOverlayView: UIView?
+  private var desiredIdleTimerDisabled: Bool = false
 
   public func definition() -> ModuleDefinition {
     Name("TvDisplayMode")
@@ -40,8 +41,25 @@ public final class TvDisplayModeModule: Module {
 
     OnDestroy {
       Task { @MainActor in
+        self.desiredIdleTimerDisabled = false
+        UIApplication.shared.isIdleTimerDisabled = false
         self.stopNativeObservers()
         self.disarmWatchdogInternal(removeCover: true)
+      }
+    }
+
+    /**
+     * Atomically controls `UIApplication.shared.isIdleTimerDisabled` on the main actor without
+     * ever toggling `false -> true` while active (which can let tvOS PineBoard trigger the
+     * screensaver once the system idle duration has elapsed).
+     */
+    AsyncFunction("setIdleTimerDisabledAsync") { (disabled: Bool) -> Bool in
+      return await MainActor.run {
+        self.startNativeObservers()
+        self.desiredIdleTimerDisabled = disabled
+        let shouldDisable = disabled && self.blankOverlayView == nil && UIApplication.shared.applicationState == .active
+        UIApplication.shared.isIdleTimerDisabled = shouldDisable
+        return UIApplication.shared.isIdleTimerDisabled
       }
     }
 
@@ -65,6 +83,9 @@ public final class TvDisplayModeModule: Module {
         }
         self.watchdogGeneration = generation
         self.removeBlankOverlay()
+        if self.desiredIdleTimerDisabled && UIApplication.shared.applicationState == .active {
+          UIApplication.shared.isIdleTimerDisabled = true
+        }
 
         let clampedSeconds = max(1.0, min(ttlMs / 1000.0, 600.0))
         self.watchdogDeadlineMonotonic = CACurrentMediaTime() + clampedSeconds
@@ -84,6 +105,7 @@ public final class TvDisplayModeModule: Module {
         }
         self.disarmWatchdogInternal(removeCover: !keepBlankCover)
         if keepBlankCover {
+          self.desiredIdleTimerDisabled = false
           self.showBlankOverlay()
           UIApplication.shared.isIdleTimerDisabled = false
         }
@@ -230,13 +252,18 @@ public final class TvDisplayModeModule: Module {
         queue: .main
       ) { [weak self] _ in
         Task { @MainActor in
-          guard let self, self.watchdogDeadlineMonotonic > 0 else { return }
-          let remaining = self.watchdogDeadlineMonotonic - CACurrentMediaTime()
-          let gen = self.watchdogGeneration
-          if remaining <= 0.1 {
-            self.handleWatchdogExpired(forGeneration: gen)
-          } else {
-            self.scheduleWatchdogTimer(seconds: remaining, forGeneration: gen)
+          guard let self else { return }
+          if self.watchdogDeadlineMonotonic > 0 {
+            let remaining = self.watchdogDeadlineMonotonic - CACurrentMediaTime()
+            let gen = self.watchdogGeneration
+            if remaining <= 0.1 {
+              self.handleWatchdogExpired(forGeneration: gen)
+            } else {
+              self.scheduleWatchdogTimer(seconds: remaining, forGeneration: gen)
+            }
+          }
+          if self.desiredIdleTimerDisabled && self.blankOverlayView == nil {
+            UIApplication.shared.isIdleTimerDisabled = true
           }
         }
       }
@@ -312,6 +339,7 @@ public final class TvDisplayModeModule: Module {
     watchdogTimer?.invalidate()
     watchdogTimer = nil
     watchdogDeadlineMonotonic = 0
+    desiredIdleTimerDisabled = false
     showBlankOverlay()
     UIApplication.shared.isIdleTimerDisabled = false
     sendEvent("onWatchdogBlanked", [
