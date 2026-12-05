@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { SymbolView, type SFSymbol } from 'expo-symbols';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ComponentRef, type ReactNode } from 'react';
 import {
   Animated,
   Pressable,
@@ -86,6 +86,8 @@ type ExhibitionsOverlayProps = {
   onInteraction: () => void;
 };
 
+type PressableNode = ComponentRef<typeof Pressable>;
+
 function TabIcon({ name, color, size = 18 }: { name: SFSymbol; color: string; size?: number }) {
   return (
     <SymbolView
@@ -106,6 +108,7 @@ function SegmentedTabButton({
   selected,
   badgeCount,
   focusable,
+  buttonRef,
   onPress,
   onFocus,
 }: {
@@ -114,6 +117,7 @@ function SegmentedTabButton({
   selected: boolean;
   badgeCount?: number;
   focusable: boolean;
+  buttonRef?: (node: PressableNode | null) => void;
   onPress: () => void;
   onFocus: () => void;
 }) {
@@ -133,6 +137,7 @@ function SegmentedTabButton({
   return (
     <Animated.View style={{ transform: [{ scale }] }}>
       <Pressable
+        ref={buttonRef}
         focusable={focusable}
         tvParallaxProperties={{ enabled: false }}
         onFocus={() => {
@@ -439,6 +444,11 @@ export function ExhibitionsOverlay({
 }: ExhibitionsOverlayProps) {
   const [activeTab, setActiveTab] = useState<OverlayTab>('exhibitions');
   const [showRecent, setShowRecent] = useState(false);
+  const [topBarFocused, setTopBarFocused] = useState(false);
+  const [focusFirstFilterTile, setFocusFirstFilterTile] = useState(false);
+  const [exhibitionsTabNode, setExhibitionsTabNode] = useState<PressableNode | null>(null);
+  const [filtersTabNode, setFiltersTabNode] = useState<PressableNode | null>(null);
+  const [oledTabNode, setOledTabNode] = useState<PressableNode | null>(null);
   const [focusHint, setFocusHint] = useState(
     'Select an exhibition or finite museum visit · Back to return'
   );
@@ -447,8 +457,32 @@ export function ExhibitionsOverlay({
     if (!visible) {
       setShowRecent(false);
       setActiveTab('exhibitions');
+      setTopBarFocused(false);
+      setFocusFirstFilterTile(false);
     }
   }, [visible]);
+
+  useEffect(() => {
+    if (activeTab !== 'filters') {
+      setFocusFirstFilterTile(false);
+    }
+  }, [activeTab]);
+
+  const activeTabNode =
+    activeTab === 'exhibitions'
+      ? exhibitionsTabNode
+      : activeTab === 'filters'
+        ? filtersTabNode
+        : oledTabNode;
+
+  // When focus is outside the top bar, direct Up from ANY card/tile straight to the
+  // currently active tab so pressing Up from the far right never accidentally jumps
+  // onto OLED Care and switches tabs. Clear destinations while inside the bar so
+  // Left/Right tab switching stays completely native.
+  const topBarDestinations = useMemo(
+    () => (topBarFocused || !activeTabNode ? [] : [activeTabNode]),
+    [topBarFocused, activeTabNode]
+  );
 
   const cards: ExhibitionCardSpec[] = [
     {
@@ -536,14 +570,21 @@ export function ExhibitionsOverlay({
   return (
     <View style={styles.root}>
       <View style={styles.scrim}>
-        {/* Full-width TVFocusGuideView so pressing Up from ANY card or tile reaches the top tab bar. */}
-        <TVFocusGuideView autoFocus style={styles.topBar}>
+        {/* Full-width TVFocusGuideView so pressing Up from ANY card or tile lands on the active tab. */}
+        <TVFocusGuideView
+          autoFocus
+          destinations={topBarDestinations}
+          onFocusEnter={() => setTopBarFocused(true)}
+          onFocusLeave={() => setTopBarFocused(false)}
+          style={styles.topBar}
+        >
           <GlassSurface tintColor="rgba(20, 20, 24, 0.30)" style={styles.tabBar}>
             <SegmentedTabButton
               icon="photo.on.rectangle.angled"
               label="Exhibitions"
               selected={activeTab === 'exhibitions'}
               focusable={visible}
+              buttonRef={setExhibitionsTabNode}
               onPress={() => {
                 setActiveTab('exhibitions');
                 setShowRecent(false);
@@ -560,6 +601,7 @@ export function ExhibitionsOverlay({
               selected={activeTab === 'filters'}
               badgeCount={activeFilterCount > 0 ? activeFilterCount : undefined}
               focusable={visible}
+              buttonRef={setFiltersTabNode}
               onPress={() => {
                 setActiveTab('filters');
                 onInteraction();
@@ -574,6 +616,7 @@ export function ExhibitionsOverlay({
               label="OLED Care"
               selected={activeTab === 'oled'}
               focusable={visible}
+              buttonRef={setOledTabNode}
               onPress={() => {
                 setActiveTab('oled');
                 onInteraction();
@@ -600,7 +643,7 @@ export function ExhibitionsOverlay({
                     <Pressable
                       key={item.id}
                       focusable={visible}
-                      hasTVPreferredFocus={visible && idx === 0}
+                      hasTVPreferredFocus={visible && !topBarFocused && idx === 0}
                       tvParallaxProperties={{
                         enabled: true,
                         shiftDistanceX: 4,
@@ -648,6 +691,7 @@ export function ExhibitionsOverlay({
                       focusable={visible}
                       preferredFocus={
                         visible &&
+                        !topBarFocused &&
                         (filters.exhibition === card.id ||
                           (filters.exhibition === 'all' && index === 0))
                       }
@@ -718,8 +762,12 @@ export function ExhibitionsOverlay({
                   description="Cleveland, National Gallery, or The Met"
                   active={filters.museum !== 'all'}
                   focusable={visible}
+                  preferredFocus={focusFirstFilterTile}
                   onPress={onCycleMuseum}
-                  onFocus={() => handleFocus('Press Select to cycle museum collections')}
+                  onFocus={() => {
+                    if (focusFirstFilterTile) setFocusFirstFilterTile(false);
+                    handleFocus('Press Select to cycle museum collections');
+                  }}
                 />
                 <SettingTile
                   icon="paintpalette"
@@ -770,7 +818,10 @@ export function ExhibitionsOverlay({
                   focusable={visible}
                   tvParallaxProperties={{ enabled: false }}
                   onFocus={() => handleFocus('Clear all active filters and return to full curated galleries')}
-                  onPress={onResetFilters}
+                  onPress={() => {
+                    setFocusFirstFilterTile(true);
+                    onResetFilters();
+                  }}
                   style={({ focused }) => [styles.resetBtn, focused && styles.resetBtnFocused]}
                 >
                   {({ focused }) => (

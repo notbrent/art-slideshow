@@ -705,7 +705,7 @@ export function MuseumPlacard({
             <View key="panel-deck" style={[styles.deckStack, { width: deckWidth }]}>
               {/* On-demand Curator's Note & Send to Phone QR drawer (plus More by Artist pill) */}
               {showCuratorNote && (
-                <TVFocusGuideView autoFocus style={styles.deckRowGuide}>
+                <TVFocusGuideView autoFocus={canFilterByArtist} style={styles.deckRowGuide}>
                   <GlassSurface tintColor="rgba(16, 16, 20, 0.34)" style={styles.noteCard}>
                     <View style={styles.noteTextCol}>
                       <Text style={styles.noteEyebrow}>CURATOR'S NOTE · SEND TO PHONE</Text>
@@ -878,7 +878,9 @@ export function MuseumPlacard({
               </TVFocusGuideView>
 
               <View style={styles.deckFootRow}>
-                <Text style={styles.deckFootHint}>{focusHint}</Text>
+                <Text style={styles.deckFootHint} numberOfLines={1}>
+                  {focusHint}
+                </Text>
                 <Text style={styles.deckFootClose}>
                   {showCuratorNote ? 'Back to hide note' : 'Back to close'}
                 </Text>
@@ -915,47 +917,52 @@ export function MuseumPlacard({
                 )}
 
                 {showCuratorNote && (
-                  <View style={styles.sidebarNoteBox}>
-                    <Text style={styles.sidebarNoteText} numberOfLines={3}>
-                      {curatorNote?.summary ?? 'Loading museum note…'}
-                    </Text>
-                    {curatorNote?.webUrl && (
-                      <View style={styles.sidebarQrRow}>
-                        <View style={styles.sidebarQrWrap}>
-                          <QrCodeView url={curatorNote.webUrl} size={112} />
-                        </View>
-                        <View style={styles.sidebarQrMeta}>
-                          <Text style={styles.sidebarQrEyebrow}>SEND TO PHONE</Text>
-                          <Text style={styles.sidebarQrHint}>
-                            Scan with iPhone Camera for museum record
-                          </Text>
-                          {canFilterByArtist && (
-                            <DrawerActionPill
-                              icon="person.crop.rectangle"
-                              label={
-                                galleryFilters.artist
-                                  ? 'Clear Artist'
-                                  : `More by ${primaryArtistName}`
-                              }
-                              active={Boolean(galleryFilters.artist)}
-                              focusable={isFull && showCuratorNote}
-                              onPress={onMoreByArtist}
-                              onFocus={() =>
-                                handleFocus(
+                  <TVFocusGuideView
+                    autoFocus={Boolean(curatorNote?.webUrl && canFilterByArtist)}
+                    style={styles.sidebarSectionGuide}
+                  >
+                    <View style={styles.sidebarNoteBox}>
+                      <Text style={styles.sidebarNoteText} numberOfLines={3}>
+                        {curatorNote?.summary ?? 'Loading museum note…'}
+                      </Text>
+                      {curatorNote?.webUrl && (
+                        <View style={styles.sidebarQrRow}>
+                          <View style={styles.sidebarQrWrap}>
+                            <QrCodeView url={curatorNote.webUrl} size={112} />
+                          </View>
+                          <View style={styles.sidebarQrMeta}>
+                            <Text style={styles.sidebarQrEyebrow}>SEND TO PHONE</Text>
+                            <Text style={styles.sidebarQrHint}>
+                              Scan with iPhone Camera for museum record
+                            </Text>
+                            {canFilterByArtist && (
+                              <DrawerActionPill
+                                icon="person.crop.rectangle"
+                                label={
                                   galleryFilters.artist
-                                    ? 'Return to full gallery'
-                                    : `Browse works by ${primaryArtistName}`
-                                )
-                              }
-                            />
-                          )}
+                                    ? 'Clear Artist'
+                                    : `More by ${primaryArtistName}`
+                                }
+                                active={Boolean(galleryFilters.artist)}
+                                focusable={isFull && showCuratorNote}
+                                onPress={onMoreByArtist}
+                                onFocus={() =>
+                                  handleFocus(
+                                    galleryFilters.artist
+                                      ? 'Return to full gallery'
+                                      : `Browse works by ${primaryArtistName}`
+                                  )
+                                }
+                              />
+                            )}
+                          </View>
                         </View>
-                      </View>
-                    )}
-                  </View>
+                      )}
+                    </View>
+                  </TVFocusGuideView>
                 )}
 
-                <View style={styles.sidebarList}>
+                <TVFocusGuideView autoFocus style={styles.sidebarList}>
                   <SidebarRow
                     icon="aspectratio"
                     label="Frame"
@@ -1000,11 +1007,11 @@ export function MuseumPlacard({
                     onPress={onTogglePanelLayout}
                     onFocus={() => handleFocus('Switch to Bottom Deck layout')}
                   />
-                </View>
+                </TVFocusGuideView>
               </View>
 
               <View style={styles.sidebarBottom}>
-                <View style={styles.sidebarActionsRow}>
+                <TVFocusGuideView autoFocus style={styles.sidebarActionsRow}>
                   <SidebarAction
                     icon={isFavorite ? 'heart.fill' : 'heart'}
                     label={isFavorite ? 'Saved' : 'Favorite'}
@@ -1028,7 +1035,7 @@ export function MuseumPlacard({
                     onPress={onHideArtwork}
                     onFocus={() => handleFocus('Hide artwork from gallery')}
                   />
-                </View>
+                </TVFocusGuideView>
                 <Text style={styles.sidebarCloseHint}>
                   {showCuratorNote ? 'Back to hide note' : 'Back to close'}
                 </Text>
@@ -1385,6 +1392,8 @@ const styles = StyleSheet.create({
   deckFootHint: {
     color: 'rgba(240, 234, 224, 0.62)',
     fontSize: 15,
+    flex: 1,
+    marginRight: 20,
   },
   deckFootClose: {
     color: 'rgba(240, 234, 224, 0.44)',
@@ -1437,6 +1446,9 @@ const styles = StyleSheet.create({
     lineHeight: 19,
     marginTop: 6,
   },
+  sidebarSectionGuide: {
+    width: '100%',
+  },
   sidebarNoteBox: {
     marginTop: 12,
     padding: 14,
@@ -1474,6 +1486,7 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   sidebarList: {
+    width: '100%',
     marginTop: 18,
     gap: 8,
   },
@@ -1524,6 +1537,7 @@ const styles = StyleSheet.create({
     borderTopColor: 'rgba(255, 255, 255, 0.12)',
   },
   sidebarActionsRow: {
+    width: '100%',
     flexDirection: 'row',
     gap: 10,
   },
